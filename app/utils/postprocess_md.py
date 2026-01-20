@@ -227,7 +227,7 @@ def upload_to_minio(local_directory, job_id):
 
     
 def process_ocr_output(outputs, images, out_path):
-    img_save_dir = os.path.join(out_path, "")
+    img_save_dir = os.path.join(out_path, "images")
     os.makedirs(img_save_dir, exist_ok=True)
     
     contents = ''

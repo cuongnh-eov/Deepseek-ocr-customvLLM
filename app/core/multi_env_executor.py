@@ -1,0 +1,182 @@
+"""
+Multi-Environment Executor
+Điều phối các OCR engines chạy trong các conda environments khác nhau
+"""
+
+import os
+import json
+import logging
+import subprocess
+import tempfile
+from pathlib import Path
+from typing import Dict, Any, List, Literal
+
+_log = logging.getLogger(__name__)
+
+
+class MultiEnvExecutor:
+    """
+    Executor để chạy các OCR engines trong các conda environments riêng biệt
+    
+    Conda Environments:
+    - vllm        -> DeepSeek OCR (vLLM + GPU)
+    - vllm_doc    -> Docling OCR (vLLM + GPU) 
+    - mineru      -> MinerU (CLI-based)
+    """
+    
+    # Mapping engine -> conda environment
+    CONDA_ENV_MAP = {
+        "deepseek": "Vllm",
+        "docling": "vllm_doc",
+        "docling-vllm": "vllm_doc",
+        "mineru": "mineru",
+    }
+    
+    def __init__(self):
+        """Initialize executor"""
+        self.script_dir = Path(__file__).parent.parent.parent / "scripts"
+        self.script_dir.mkdir(exist_ok=True)
+        
+    def get_conda_env(self, engine_name: str) -> str:
+        """
+        Lấy tên conda environment tương ứng với engine
+        
+        Args:
+            engine_name: Tên engine (deepseek, mineru, docling)
+            
+        Returns:
+            Tên conda environment
+        """
+        env_name = self.CONDA_ENV_MAP.get(engine_name.lower())
+        if not env_name:
+            raise ValueError(f"Unknown engine: {engine_name}. Valid: {list(self.CONDA_ENV_MAP.keys())}")
+        return env_name
+    
+    def execute_in_conda(
+        self,
+        engine_name: str,
+        input_path: str,
+        output_dir: str,
+        job_id: str,
+        **kwargs
+    ) -> Dict[str, Any]:
+        """
+        Thực thi OCR engine trong conda environment tương ứng
+        
+        Args:
+            engine_name: Tên engine (deepseek, mineru, docling)
+            input_path: Đường dẫn file input
+            output_dir: Thư mục output
+            job_id: ID của job
+            **kwargs: Tham số bổ sung cho engine
+            
+        Returns:
+            Dict chứa kết quả xử lý
+        """
+        conda_env = self.get_conda_env(engine_name)
+        
+        _log.info(f"🔧 Executing {engine_name.upper()} in conda env: {conda_env}")
+        
+        # Tạo temp file chứa config
+        config = {
+            "engine": engine_name,
+            "input_path": str(input_path),
+            "output_dir": str(output_dir),
+            "job_id": job_id,
+            **kwargs
+        }
+        
+        with tempfile.NamedTemporaryFile(mode='w', suffix='.json', delete=False) as f:
+            json.dump(config, f, indent=2)
+            config_path = f.name
+        
+        try:
+            # Chạy script trong conda environment
+            worker_script = self.script_dir / f"worker_{engine_name}.py"
+            
+            if not worker_script.exists():
+                raise FileNotFoundError(f"Worker script not found: {worker_script}")
+            
+            # Command để activate conda và chạy script
+            # Đường dẫn conda cứng vì subprocess không có conda trong PATH
+            conda_base = "/mnt/hdd1tb/miniconda3"
+            cmd = f"""
+source {conda_base}/etc/profile.d/conda.sh && \
+conda activate {conda_env} && \
+python {worker_script} {config_path}
+"""
+            
+            _log.info(f"📦 Running command in {conda_env}...")
+            _log.debug(f"Command: {cmd}")
+            
+            # Execute
+            result = subprocess.run(
+                cmd,
+                shell=True,
+                executable='/bin/bash',
+                capture_output=True,
+                text=True,
+                timeout=1800  # 30 minutes timeout
+            )
+            
+            if result.returncode != 0:
+                error_msg = result.stderr or result.stdout
+                _log.error(f"❌ Execution failed in {conda_env}: {error_msg}")
+                raise RuntimeError(f"Engine {engine_name} failed: {error_msg}")
+            
+            # Parse output
+            output_json = Path(output_dir) / f"{job_id}_result.json"
+            if output_json.exists():
+                with open(output_json, 'r', encoding='utf-8') as f:
+                    return json.load(f)
+            else:
+                _log.warning(f"⚠️  Result file not found: {output_json}")
+                return {"status": "completed", "message": result.stdout}
+        
+        finally:
+            # Cleanup temp config
+            if os.path.exists(config_path):
+                os.remove(config_path)
+    
+    def check_conda_envs(self) -> Dict[str, bool]:
+        """
+        Kiểm tra các conda environments có tồn tại không
+        
+        Returns:
+            Dict mapping env_name -> exists (bool)
+        """
+        result = {}
+        
+        for engine, env_name in self.CONDA_ENV_MAP.items():
+            try:
+                cmd = f"""
+source $(conda info --base)/etc/profile.d/conda.sh && \
+conda env list | grep -w {env_name}
+"""
+                proc = subprocess.run(
+                    cmd,
+                    shell=True,
+                    executable='/bin/bash',
+                    capture_output=True,
+                    text=True,
+                    timeout=10
+                )
+                result[env_name] = proc.returncode == 0
+                
+            except Exception as e:
+                _log.error(f"Error checking {env_name}: {e}")
+                result[env_name] = False
+        
+        return result
+
+
+# Singleton instance
+_executor = None
+
+
+def get_multi_env_executor() -> MultiEnvExecutor:
+    """Get singleton instance của MultiEnvExecutor"""
+    global _executor
+    if _executor is None:
+        _executor = MultiEnvExecutor()
+    return _executor

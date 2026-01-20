@@ -54,6 +54,7 @@ class DocumentResponseSchema(BaseModel):
     job_id: str 
 
     class Config:
+        # auto map data with data database
         from_attributes = True
         json_schema_extra = {
             "example": {

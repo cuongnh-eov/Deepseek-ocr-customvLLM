@@ -23,11 +23,20 @@ SKIP_REPEAT = True
 MODEL_PATH = os.getenv('MODEL_PATH', '')
 
 # ═══════════════════════════════════════════════════════════════════
+# OCR ENGINE SETTINGS
+# ═══════════════════════════════════════════════════════════════════
+OCR_ENGINE = os.getenv('OCR_ENGINE', 'deepseek').lower().strip()
+# Valid options: 'deepseek', 'mineru', 'docling', 'docling-vllm'
+
+# ═══════════════════════════════════════════════════════════════════
 # INPUT/OUTPUT PATHS
 # ═══════════════════════════════════════════════════════════════════
-INPUT_PATH = os.getenv('INPUT_PATH', './uploads')
-OUTPUT_PATH = os.getenv('OUTPUT_PATH', './outputs')
-UPLOAD_PATH = os.getenv('UPLOAD_PATH', './uploads')
+# Base directory của project (ocr_services)
+BASE_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+
+INPUT_PATH = os.getenv('INPUT_PATH', os.path.join(BASE_DIR, 'uploads'))
+OUTPUT_PATH = os.getenv('OUTPUT_PATH', os.path.join(BASE_DIR, 'outputs'))
+UPLOAD_PATH = os.getenv('UPLOAD_PATH', os.path.join(BASE_DIR, 'uploads'))
 
 # ═══════════════════════════════════════════════════════════════════
 # MINIO SETTINGS
@@ -77,6 +86,20 @@ CHUNK_SIZE = 40
 OCR_ENGINE = os.getenv('OCR_ENGINE', 'auto').lower()
 if OCR_ENGINE not in ['auto', 'deepseek', 'mineru', 'docling']:
     raise ValueError(f"Invalid OCR_ENGINE: {OCR_ENGINE}. Must be 'auto', 'deepseek', 'mineru', or 'docling'")
+
+# ═══════════════════════════════════════════════════════════════════
+# VLLM SERVER SETTINGS (from MinerU)
+# ═══════════════════════════════════════════════════════════════════
+VLLM_MODEL_PATH = os.getenv('VLLM_MODEL_PATH', '')
+VLLM_PORT = int(os.getenv('VLLM_PORT', '30000'))
+VLLM_GPU_MEMORY_FRACTION = float(os.getenv('VLLM_GPU_MEMORY_FRACTION', '0.9'))
+VLLM_DTYPE = os.getenv('VLLM_DTYPE', 'float16')  # 'float16', 'float32', 'bfloat16'
+VLLM_MAX_MODEL_LEN = int(os.getenv('VLLM_MAX_MODEL_LEN', '4096'))
+VLLM_USE_V1 = int(os.getenv('VLLM_USE_V1', '1'))  # 0 or 1
+OMP_NUM_THREADS = int(os.getenv('OMP_NUM_THREADS', '1'))
+
+# Custom Logits Processors
+VLLM_CUSTOM_LOGITS_PROCESSORS = os.getenv('VLLM_CUSTOM_LOGITS_PROCESSORS', 'false').lower() == 'true'
 
 # ═══════════════════════════════════════════════════════════════════
 # TOKENIZER INITIALIZATION

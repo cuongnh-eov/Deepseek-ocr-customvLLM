@@ -57,3 +57,6 @@ class OCRJob(Base):
     is_deleted = Column(Integer, default=0) # 0: active, 1: deleted (soft delete)
     result_path = Column(String, nullable=True) # Lưu link MinIO cho file .md
     minio_json_url = Column(String, nullable=True)    # Lưu link MinIO cho file .json
+    
+    # Multi-model support
+    ocr_model = Column(String, nullable=True) # Model used: deepseek, mineru, docling

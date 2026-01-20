@@ -57,14 +57,13 @@ def process_ocr_to_blocks(markdown_text: str, page_idx: int = 0) -> List[Dict[st
                 cleaned_rows = [[cell.strip() for cell in row] for row in data_rows]
                 
                 if len(cleaned_rows) >= 1:
-                    val_result = validate_financial_rows(cleaned_rows)
                     # Tạo markdown table string
                     table_body = '\n'.join(['|' + '|'.join(row) + '|' for row in cleaned_rows])
                     content_list.append({
                         "type": "table",
+                        "text": table_body,
                         "table_body": table_body,
-                        "table_caption": table_caption if table_caption else [],
-                        "validation": val_result,
+                        "table_caption": table_caption[0] if table_caption else "",
                         "page_idx": page_idx
                     })
                     table_caption = []
@@ -97,13 +96,12 @@ def process_ocr_to_blocks(markdown_text: str, page_idx: int = 0) -> List[Dict[st
             try:
                 table_rows = parse_html_table(line)
                 if table_rows:
-                    val_result = validate_financial_rows(table_rows)
                     table_body = '\n'.join(['|' + '|'.join(row) + '|' for row in table_rows])
                     content_list.append({
                         "type": "table",
+                        "text": table_body,
                         "table_body": table_body,
-                        "table_caption": table_caption if table_caption else [],
-                        "validation": val_result,
+                        "table_caption": table_caption[0] if table_caption else "",
                         "page_idx": page_idx
                     })
                     table_caption = []
@@ -147,7 +145,7 @@ def process_ocr_to_blocks(markdown_text: str, page_idx: int = 0) -> List[Dict[st
             content_list.append({
                 "type": "image",
                 "img_path": reformatted_path,
-                "image_caption": image_caption if image_caption else [],
+                "image_caption": image_caption[0] if image_caption else "",
                 "page_idx": page_idx
             })
             image_counter += 1

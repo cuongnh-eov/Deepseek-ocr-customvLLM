@@ -28,6 +28,10 @@ from app.utils.utils import (
     pdf_to_images_high_quality
 )
 from app.utils.postprocess_md import extract_content, process_ocr_output, upload_to_minio
+
+# 📌 GỢI Ý: Để hỗ trợ xử lý file từ MinIO, import MinIOHelper
+# from app.utils.minio_helper import get_minio_helper
+# Sử dụng khi input file từ MinIO thay vì upload trực tiếp
 from app.utils.postprocess_json import process_ocr_to_blocks
 
 # --- AI/Inference ---
@@ -96,9 +100,10 @@ def detect_best_engine(file_path: str, ocr_engine_env: str = None) -> str:
     Phát hiện engine tốt nhất dựa trên loại file.
     
     Logic:
-    - PDF (>2MB): MinerU (tốc độ, accuracy cao)
-    - PDF (<2MB): Deepseek (chi tiết, vLLM)
-    - Image (PNG, JPG, etc): Deepseek (OCR fine-tuned)
+    - PDF (>2MB): MinerU (tốc độ, tối ưu cho documents lớn)
+    - PDF (<2MB): Deepseek (chi tiết, vLLM, accurate)
+    - Image (PNG, JPG, etc): Deepseek (OCR optimized)
+    - Fallback: Docling nếu engine chính bị lỗi
     
     Args:
         file_path: Đường dẫn file
@@ -122,15 +127,15 @@ def detect_best_engine(file_path: str, ocr_engine_env: str = None) -> str:
     
     # Chọn engine dựa trên file type
     if file_ext == ".pdf":
-        # PDF lớn (>2MB): MinerU (fast, good summary)
+        # PDF lớn (>2MB): MinerU (fast, tối ưu cho documents lớn)
         if file_size_mb > 2:
             return "mineru"
-        # PDF nhỏ: Deepseek (detailed, fine-grained)
+        # PDF nhỏ (<2MB): Deepseek (chi tiết, accurate, vLLM)
         else:
             return "deepseek"
     
     elif file_ext in [".png", ".jpg", ".jpeg", ".bmp", ".tiff", ".gif"]:
-        # Image: Deepseek (OCR optimized)
+        # Image: Deepseek (OCR fine-tuned)
         return "deepseek"
     
     else:
@@ -311,6 +316,10 @@ def process_one_job(job_id: str):
     print(f"   (File: {os.path.basename(job.input_path)}, Size: {os.path.getsize(job.input_path)/(1024*1024):.2f}MB)")
     print(f"📌 Fallback engine: DOCLING")
     
+    # 📌 GỢI Ý: Nếu file từ MinIO, job.input_path sẽ là temp file đã download
+    # Không cần thay đổi code ở đây, vì file đã được download về local trước khi gọi hàm này
+    # Xem app/api/routes/ocr.py::process_from_minio endpoint
+    
     # --- 1. KHỞI TẠO ---
     try:
         file_size_mb, total_pages = get_file_info(job.input_path)
@@ -345,24 +354,7 @@ def process_one_job(job_id: str):
         # --- 2. XỬ LÝ THEO ENGINE ---
         print(f"🚀 Bắt đầu xử lý Job {job_id} ({total_pages} trang) với {OCR_ENGINE.upper()}...")
         
-        elif is_mineru_mode:
-            # Mode MinerU: Gọi MinerU engine để parse PDF
-            try:
-                print(f"📦 Gọi MinerU engine...")
-                all_json_blocks = engine.parse(job.input_path, output_dir)
-                print(f"✅ MinerU hoàn tất. Số blocks: {len(all_json_blocks)}")
-            except Exception as e:
-                print(f"⚠️  MinerU lỗi: {e}")
-                print(f"🔄 Fallback sang Docling...")
-                try:
-                    fallback_engine_docling = OCREngineFactory.get_engine("docling")
-                    all_json_blocks = fallback_engine_docling.parse(job.input_path, output_dir)
-                    print(f"✅ Docling (fallback) hoàn tất. Số blocks: {len(all_json_blocks)}")
-                except Exception as fallback_error:
-                    print(f"❌ Fallback Docling cũng lỗi: {fallback_error}")
-                    raise fallback_error
-        
-        elif is_deepseek_mode:
+        if is_deepseek_mode:
             # Mode Deepseek: Xử lý batch-by-batch với vLLM
             try:
                 for i in range(0, total_pages, CHUNK_SIZE):
@@ -404,6 +396,33 @@ def process_one_job(job_id: str):
                 except Exception as fallback_error:
                     print(f"❌ Fallback Docling cũng lỗi: {fallback_error}")
                     raise fallback_error
+        
+        elif is_mineru_mode:
+            # Mode MinerU: Gọi MinerU engine để parse PDF
+            try:
+                print(f"📦 Gọi MinerU engine...")
+                all_json_blocks = engine.parse(job.input_path, output_dir)
+                print(f"✅ MinerU hoàn tất. Số blocks: {len(all_json_blocks)}")
+            except Exception as e:
+                print(f"⚠️  MinerU lỗi: {e}")
+                print(f"🔄 Fallback sang Docling...")
+                try:
+                    fallback_engine_docling = OCREngineFactory.get_engine("docling")
+                    all_json_blocks = fallback_engine_docling.parse(job.input_path, output_dir)
+                    print(f"✅ Docling (fallback) hoàn tất. Số blocks: {len(all_json_blocks)}")
+                except Exception as fallback_error:
+                    print(f"❌ Fallback Docling cũng lỗi: {fallback_error}")
+                    raise fallback_error
+        
+        elif is_docling_mode:
+            # Mode Docling: Gọi Docling engine để parse PDF
+            try:
+                print(f"📦 Gọi Docling engine...")
+                all_json_blocks = engine.parse(job.input_path, output_dir)
+                print(f"✅ Docling hoàn tất. Số blocks: {len(all_json_blocks)}")
+            except Exception as e:
+                print(f"⚠️  Docling lỗi: {e}")
+                raise
 
         # --- 3. HẬU XỬ LÝ & LƯU FILE ---
         t_post_start = time.time()
