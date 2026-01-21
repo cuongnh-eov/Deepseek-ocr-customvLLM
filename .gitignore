@@ -107,3 +107,24 @@ corpus_manifest.csv
 runapi.sh
 runwoker.sh
 .env
+
+# Python bytecode
+**/__pycache__/
+*.pyc
+
+# Heavy wheels & libraries
+wheels/
+*.whl
+
+# OCR Outputs & Images
+outputs/
+uploads/
+*.jpg
+*.png
+*.json
+*.md
+
+# Environments
+.env
+venv/
+.venv/

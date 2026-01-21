@@ -13,123 +13,89 @@ from pathlib import Path
 from datetime import datetime, timezone
 import re
 
+# Import common utilities
+from workers.common import (
+    clean_markdown,
+    rename_images_to_standard_format,
+    update_markdown_image_paths,
+    process_ocr_to_blocks,
+    process_single_markdown_to_document,
+    parse_html_table,
+    validate_financial_rows,
+    save_outputs
+)
 
-def process_content_list_to_blocks(content_list, images_dir):
+
+def process_content_list_to_blocks(content_list, images_dir, rename_map=None):
     """
-    Convert MinerU content_list to blocks format
+    Convert MinerU content_list to blocks format theo schema mới
+    
+    Block types:
+    - {"type": "paragraph", "text": "..."}
+    - {"type": "heading", "level": N, "text": "..."}
+    - {"type": "image", "source": "..."}
+    - {"type": "table", "table_id": "tbl_XX", "rows": [[...]], "validation": "..."}
     """
     blocks = []
+    table_counter = 1
     
     for item in content_list:
         item_type = item.get("type", "")
-        page_idx = item.get("page_idx", 0)
         
         if item_type == "text":
             text = item.get("text", "")
             if text.strip():
-                blocks.append({
-                    "type": "text",
-                    "text": text.strip(),
-                    "page_idx": page_idx
-                })
+                # Check if it's a heading (starts with #)
+                heading_match = re.match(r'^(#+)\s*(.*)', text.strip())
+                if heading_match:
+                    blocks.append({
+                        "type": "heading",
+                        "level": len(heading_match.group(1)),
+                        "text": heading_match.group(2).strip()
+                    })
+                else:
+                    blocks.append({
+                        "type": "paragraph",
+                        "text": text.strip()
+                    })
         
         elif item_type == "image":
             img_path = item.get("img_path", "")
-            img_caption = item.get("img_caption", "")
             if img_path:
                 img_filename = Path(img_path).name
+                # Apply rename map if available
+                if rename_map and img_filename in rename_map:
+                    img_filename = rename_map[img_filename]
                 blocks.append({
                     "type": "image",
-                    "img_path": f"images/{img_filename}",
-                    "image_caption": img_caption,
-                    "page_idx": page_idx
+                    "source": f"images/{img_filename}"
                 })
         
         elif item_type == "table":
-            table_body = item.get("table_body", "") or item.get("text", "")
-            table_caption = item.get("table_caption", "")
-            blocks.append({
-                "type": "table",
-                "table_body": table_body,
-                "table_caption": table_caption,
-                "page_idx": page_idx,
-                "validation": {"is_valid": True}
-            })
-    
-    return blocks
-
-
-def parse_markdown_to_blocks(markdown_text, images_dir):
-    """Parse markdown text to blocks format"""
-    blocks = []
-    page_idx = 0
-    
-    if not markdown_text:
-        return blocks
-    
-    lines = markdown_text.split('\n')
-    current_text = []
-    
-    for line in lines:
-        # Check for image
-        img_match = re.search(r'!\[([^\]]*)\]\(([^)]+)\)', line)
-        if img_match:
-            # Save current text first
-            if current_text:
-                text = '\n'.join(current_text).strip()
-                if text:
-                    blocks.append({
-                        "type": "text",
-                        "text": text,
-                        "page_idx": page_idx
-                    })
-                current_text = []
+            raw_table = item.get("table_body", "") or item.get("text", "")
             
-            # Add image block
-            caption = img_match.group(1)
-            img_path = img_match.group(2)
-            blocks.append({
-                "type": "image",
-                "img_path": img_path,
-                "image_caption": caption,
-                "page_idx": page_idx
-            })
-            continue
-        
-        # Check for table (lines with |)
-        if '|' in line and line.count('|') >= 2:
-            # Save current text first
-            if current_text:
-                text = '\n'.join(current_text).strip()
-                if text:
-                    blocks.append({
-                        "type": "text",
-                        "text": text,
-                        "page_idx": page_idx
-                    })
-                current_text = []
+            # Parse HTML table to rows
+            if '<table' in raw_table.lower():
+                table_rows = parse_html_table(raw_table)
+            else:
+                # Markdown table - parse it
+                lines = raw_table.strip().split('\n')
+                table_rows = []
+                for line in lines:
+                    if line.strip().startswith('|') and not re.match(r'^\|[-:| ]+\|$', line.strip()):
+                        cells = [c.strip() for c in line.strip('|').split('|')]
+                        if cells:
+                            table_rows.append(cells)
             
-            blocks.append({
-                "type": "table",
-                "table_body": line,
-                "table_caption": "",
-                "page_idx": page_idx,
-                "validation": {"is_valid": True}
-            })
-            continue
-        
-        # Regular text
-        current_text.append(line)
-    
-    # Save remaining text
-    if current_text:
-        text = '\n'.join(current_text).strip()
-        if text:
-            blocks.append({
-                "type": "text",
-                "text": text,
-                "page_idx": page_idx
-            })
+            if table_rows:
+                val_result = validate_financial_rows(table_rows)
+                blocks.append({
+                    "type": "table",
+                    "table_id": f"tbl_{table_counter:02d}",
+                    "rows": table_rows,
+                    "validation": val_result
+                })
+                table_counter += 1
     
     return blocks
 
@@ -176,7 +142,8 @@ def main(config_path: str):
         print(f"📄 Processing: {original_filename}")
         
         # Chạy mineru CLI với backend pipeline
-        print("🔍 Running mineru CLI...")
+        print(f"🔍 Running mineru CLI...")
+        print(f"   📊 Progress: Initializing MinerU pipeline...")
         
         # Determine device
         device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -191,6 +158,7 @@ def main(config_path: str):
         ]
         
         print(f"   Command: {' '.join(cmd)}")
+        print(f"   📊 Progress: Running document conversion...")
         
         result = subprocess.run(
             cmd,
@@ -200,9 +168,15 @@ def main(config_path: str):
             env={**os.environ, 'DISABLE_MODEL_SOURCE_CHECK': 'True'}
         )
         
-        print(f"   stdout: {result.stdout[:500] if result.stdout else 'empty'}")
+        print(f"   📊 Progress: Conversion completed")
+        if result.stdout:
+            # Print last few lines of stdout for progress
+            lines = result.stdout.strip().split('\n')
+            for line in lines[-5:]:
+                if line.strip():
+                    print(f"   {line}")
         if result.stderr:
-            print(f"   stderr: {result.stderr[:500]}")
+            print(f"   ⚠️  stderr: {result.stderr[:200]}")
         
         if result.returncode != 0:
             print(f"⚠️  mineru exit code: {result.returncode}")
@@ -246,82 +220,84 @@ def main(config_path: str):
             if not content_list_files:
                 content_list_files = list(mineru_output.glob("*content_list*.json"))
             
+            content_list = []
             if content_list_files:
                 cl_file = content_list_files[0]
                 print(f"📄 Found: {cl_file.name}")
                 with open(cl_file, 'r', encoding='utf-8') as f:
                     content_list = json.load(f)
-                if isinstance(content_list, list):
-                    all_blocks = process_content_list_to_blocks(content_list, output_dir / "images")
             
-            # Copy images từ MinerU output trực tiếp vào output_dir/images/
+            # Rename và copy images với format chuẩn 0_0.jpg
             images_dir = output_dir / "images"
             images_dir.mkdir(parents=True, exist_ok=True)
             
+            rename_map = {}
             mineru_images = mineru_output / "images"
             if mineru_images.exists():
-                for img_file in mineru_images.glob("*"):
-                    if img_file.is_file():
-                        # Copy trực tiếp vào images_dir (không tạo subfolder)
-                        dest_path = images_dir / img_file.name
-                        shutil.copy2(img_file, dest_path)
-                        print(f"   📷 Copied: {img_file.name}")
+                print(f"📷 Renaming images to standard format...")
+                rename_map = rename_images_to_standard_format(mineru_images, images_dir)
+                print(f"   ✅ Renamed {len(rename_map)} images")
+                for old_name, new_name in list(rename_map.items())[:5]:
+                    print(f"      {old_name} -> {new_name}")
+                if len(rename_map) > 5:
+                    print(f"      ... and {len(rename_map) - 5} more")
             
-            # Fix image paths trong markdown để match với thư mục images/
-            # MinerU markdown dùng path tương đối như images/xxx.jpg
-            # Cần đảm bảo images nằm đúng vị trí
-            print(f"   📁 Images copied to: {images_dir}")
+            # Update image paths trong markdown
+            if rename_map and full_raw_md:
+                full_raw_md = update_markdown_image_paths(full_raw_md, rename_map)
+                print(f"   ✅ Updated image paths in markdown")
+            
+            print(f"   📁 Images saved to: {images_dir}")
             print(f"   📁 Total images: {len(list(images_dir.glob('*')))}")
         
-        # Nếu không có blocks từ content_list, parse từ markdown
-        if not all_blocks and full_raw_md:
-            print("📝 Parsing blocks from markdown...")
-            all_blocks = parse_markdown_to_blocks(full_raw_md, output_dir / "images")
+        # Luôn parse blocks từ markdown để giữ heading structure
+        if full_raw_md:
+            print("📝 Parsing blocks from markdown (preserves headings)...")
+            all_blocks = process_ocr_to_blocks(full_raw_md)
+        
+        # Clean markdown
+        print("🧹 Cleaning markdown...")
+        clean_md = clean_markdown(full_raw_md) if full_raw_md else ""
+        print(f"   ✅ Cleaned: {len(clean_md)} chars")
+        
+        # Count pages - MinerU doesn't provide page info, use block count estimation
+        page_count = max(1, len(all_blocks) // 20) if all_blocks else 1
+        
+        # Build document structure theo schema mới
+        print("📦 Building document structure...")
+        document = {
+            "document": {
+                "metadata": {
+                    "engine": "MinerU",
+                    "job_id": job_id,
+                    "total_pages": page_count,
+                    "processed_at": datetime.now(timezone.utc).isoformat()
+                },
+                "content": [
+                    {
+                        "page_number": 1,
+                        "blocks": all_blocks
+                    }
+                ]
+            }
+        }
         
         # Lưu outputs theo format chuẩn
         print("💾 Saving outputs...")
         
-        # Raw markdown
-        raw_md_path = output_dir / f"{job_id}_raw.md"
-        with open(raw_md_path, 'w', encoding='utf-8') as f:
-            f.write(full_raw_md if full_raw_md else "# No content extracted\n")
+        saved_files = save_outputs(
+            output_dir=output_dir,
+            job_id=job_id,
+            engine="mineru",
+            raw_md=full_raw_md,
+            clean_md=clean_md,
+            document=document,
+            total_pages=page_count
+        )
+        
         print(f"✅ Raw markdown: {job_id}_raw.md ({len(full_raw_md)} chars)")
-        
-        # Clean markdown (same as raw for now)
-        clean_md_path = output_dir / f"{job_id}.md"
-        with open(clean_md_path, 'w', encoding='utf-8') as f:
-            f.write(full_raw_md if full_raw_md else "# No content extracted\n")
-        print(f"✅ Clean markdown: {job_id}.md")
-        
-        # Blocks JSON
-        blocks_path = output_dir / "blocks.json"
-        with open(blocks_path, 'w', encoding='utf-8') as f:
-            json.dump(all_blocks, f, ensure_ascii=False, indent=2)
-        print(f"✅ Blocks JSON: blocks.json ({len(all_blocks)} blocks)")
-        
-        # Count pages from blocks
-        page_count = max([b.get("page_idx", 0) for b in all_blocks], default=0) + 1 if all_blocks else 0
-        
-        # Result JSON
-        result_json = {
-            "job_id": job_id,
-            "status": "completed",
-            "model": "mineru",
-            "total_pages": page_count,
-            "total_blocks": len(all_blocks),
-            "output_files": {
-                "raw_markdown": f"{job_id}_raw.md",
-                "clean_markdown": f"{job_id}.md",
-                "blocks": "blocks.json",
-                "images_dir": "images/"
-            },
-            "processed_at": datetime.now(timezone.utc).isoformat()
-        }
-        
-        result_path = output_dir / f"{job_id}_result.json"
-        with open(result_path, 'w', encoding='utf-8') as f:
-            json.dump(result_json, f, ensure_ascii=False, indent=2)
-        print(f"✅ Result JSON: {job_id}_result.json")
+        print(f"✅ Clean markdown: {job_id}.md ({len(clean_md)} chars)")
+        print(f"✅ Document JSON: {job_id}.json ({len(all_blocks)} blocks)")
         
         # Cleanup temp directory
         if temp_output.exists():
@@ -332,6 +308,14 @@ def main(config_path: str):
         print(f"   📝 {len(all_blocks)} blocks extracted")
         print(f"   📷 Images in: images/")
         
+        # Return result JSON path
+        result_json = {
+            "job_id": job_id,
+            "status": "completed",
+            "model": "mineru",
+            "total_pages": page_count,
+            "total_blocks": len(all_blocks)
+        }
         return json.dumps(result_json)
         
     except Exception as e:

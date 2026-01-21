@@ -27,15 +27,14 @@ class MultiEnvExecutor:
     # Mapping engine -> conda environment
     CONDA_ENV_MAP = {
         "deepseek": "Vllm",
-        "docling": "vllm_doc",
-        "docling-vllm": "vllm_doc",
+        "docling": "vllm_doc", 
         "mineru": "mineru",
     }
     
     def __init__(self):
         """Initialize executor"""
-        self.script_dir = Path(__file__).parent.parent.parent / "scripts"
-        self.script_dir.mkdir(exist_ok=True)
+        self.workers_dir = Path(__file__).parent.parent.parent / "workers"
+        self.workers_dir.mkdir(exist_ok=True)
         
     def get_conda_env(self, engine_name: str) -> str:
         """
@@ -92,7 +91,15 @@ class MultiEnvExecutor:
         
         try:
             # Chạy script trong conda environment
-            worker_script = self.script_dir / f"worker_{engine_name}.py"
+            # Mapping engine name -> worker script name
+            # docling -> docling_worker.py (tránh conflict với package docling)
+            worker_name_map = {
+                "deepseek": "deepseek.py",
+                "mineru": "mineru.py",
+                "docling": "docling_worker.py",  # Tên khác để tránh conflict
+            }
+            worker_filename = worker_name_map.get(engine_name.lower(), f"{engine_name}.py")
+            worker_script = self.workers_dir / worker_filename
             
             if not worker_script.exists():
                 raise FileNotFoundError(f"Worker script not found: {worker_script}")

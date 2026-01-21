@@ -8,6 +8,8 @@ Output format giống DeepSeek/MinerU:
 - {job_id}_raw.md (raw markdown) 
 - blocks.json
 - {job_id}_result.json
+
+Note: File này đặt tên docling_worker.py để tránh conflict với package docling
 """
 
 import sys
@@ -22,6 +24,17 @@ from datetime import datetime, timezone
 # Add project root to path
 project_root = Path(__file__).parent.parent
 sys.path.insert(0, str(project_root))
+
+# Import common utilities
+from workers.common import (
+    clean_markdown,
+    rename_images_to_standard_format,
+    update_markdown_image_paths,
+    process_ocr_to_blocks,
+    validate_financial_rows,
+    parse_html_table,
+    save_outputs
+)
 
 
 def main(config_path: str):
@@ -116,57 +129,104 @@ def main(config_path: str):
         with open(raw_md_path, 'r', encoding='utf-8') as f:
             raw_markdown = f.read()
         
-        # ========== 2. COPY IMAGES WITH HASH NAMES ==========
+        print(f"   📄 Raw markdown length: {len(raw_markdown)} chars")
+        
+        # ========== 2. FIND AND COPY IMAGES ==========
         print("🖼️  Processing images...")
-        image_mapping = {}  # old_name -> new_hash_name
+        image_mapping = {}  # old_name -> new_name (e.g. "image_xxx.png" -> "0_0.jpg")
         
-        # Find all image files in temp_artifacts
+        # Find all image files - search in multiple possible locations
         image_extensions = {'.jpg', '.jpeg', '.png', '.gif', '.bmp', '.webp'}
-        for img_file in temp_artifacts.rglob('*'):
-            if img_file.suffix.lower() in image_extensions:
-                # Read image and compute hash
-                with open(img_file, 'rb') as f:
-                    img_data = f.read()
-                
-                # Create hash name
-                img_hash = hashlib.sha256(img_data).hexdigest()
-                new_name = f"{img_hash}{img_file.suffix.lower()}"
-                
-                # Copy to images folder
-                dest_path = images_dir / new_name
-                shutil.copy2(img_file, dest_path)
-                
-                # Store mapping for markdown replacement
-                image_mapping[img_file.name] = new_name
-                print(f"   ✅ {img_file.name} -> {new_name}")
+        all_images = []
         
-        # Clean up temp artifacts
-        shutil.rmtree(temp_artifacts, ignore_errors=True)
+        # Search locations where docling might save images
+        search_paths = [
+            temp_artifacts,                          # our temp_artifacts
+            output_path / "outputs",                 # docling creates this sometimes
+            output_path,                             # root output
+        ]
+        
+        for search_path in search_paths:
+            if search_path.exists():
+                for img_file in search_path.rglob('*'):
+                    if img_file.suffix.lower() in image_extensions:
+                        if img_file not in all_images:
+                            all_images.append(img_file)
+                            print(f"   📷 Found: {img_file}")
+        
+        # Sort by filename to maintain order
+        all_images.sort(key=lambda x: x.name)
+        
+        print(f"   📊 Total images found: {len(all_images)}")
+        
+        # Copy with sequential naming: 0_0.jpg, 0_1.jpg, 0_2.jpg, ...
+        # page_idx = 0 for all (Docling doesn't provide page info in artifacts)
+        page_idx = 0
+        for img_idx, img_file in enumerate(all_images):
+            # New name format matching DeepSeek: {page}_{idx}.jpg
+            new_name = f"{page_idx}_{img_idx}.jpg"
+            
+            # Copy and convert to JPG
+            dest_path = images_dir / new_name
+            try:
+                from PIL import Image as PILImage
+                with PILImage.open(img_file) as img:
+                    # Convert to RGB if necessary (for PNG with alpha)
+                    if img.mode in ('RGBA', 'P'):
+                        img = img.convert('RGB')
+                    img.save(dest_path, 'JPEG', quality=95)
+                print(f"   ✅ {img_file.name} -> {new_name}")
+            except Exception as e:
+                print(f"   ⚠️ Error converting {img_file.name}: {e}")
+                # Fallback: just copy the file
+                shutil.copy2(img_file, dest_path)
+            
+            # Store mapping for markdown replacement
+            image_mapping[img_file.name] = new_name
+        
+        print(f"   📁 Total images copied: {len(list(images_dir.glob('*')))}")
+        
+        # Clean up temp artifacts AFTER copying
+        if temp_artifacts.exists():
+            shutil.rmtree(temp_artifacts, ignore_errors=True)
+        
+        # Also clean up any outputs subfolder created by docling
+        outputs_subfolder = output_path / "outputs"
+        if outputs_subfolder.exists():
+            shutil.rmtree(outputs_subfolder, ignore_errors=True)
+            print(f"   🗑️  Cleaned up: {outputs_subfolder}")
         
         # ========== 3. UPDATE MARKDOWN WITH NEW IMAGE PATHS ==========
-        clean_markdown = raw_markdown
+        print("📝 Fixing image paths in markdown...")
+        md_cleaned = raw_markdown
         
-        # Replace image paths in markdown - convert absolute to relative
-        for old_name, new_name in image_mapping.items():
-            # Replace various path formats
-            clean_markdown = clean_markdown.replace(f"temp_artifacts/{old_name}", f"images/{new_name}")
-            clean_markdown = clean_markdown.replace(f"./temp_artifacts/{old_name}", f"images/{new_name}")
-            clean_markdown = clean_markdown.replace(old_name, f"images/{new_name}")
+        # Pattern to match all image references in markdown
+        # Matches: ![...](path/to/image.png)
+        img_pattern = re.compile(r'!\[([^\]]*)\]\(([^)]+)\)')
         
-        # Convert absolute paths to relative paths
-        clean_markdown = clean_markdown.replace(str(output_path) + "/images/", "images/")
-        clean_markdown = clean_markdown.replace(str(images_dir) + "/", "images/")
+        def replace_image_path(match):
+            alt_text = match.group(1)
+            old_path = match.group(2)
+            
+            # Extract filename from path
+            old_filename = Path(old_path).name
+            
+            # Look up new sequential name
+            if old_filename in image_mapping:
+                new_path = f"images/{image_mapping[old_filename]}"
+                return f"![{alt_text}]({new_path})"
+            
+            return match.group(0)  # Keep original if not found
         
-        # Also update raw markdown
-        raw_markdown_updated = raw_markdown
-        for old_name, new_name in image_mapping.items():
-            raw_markdown_updated = raw_markdown_updated.replace(f"temp_artifacts/{old_name}", f"images/{new_name}")
-            raw_markdown_updated = raw_markdown_updated.replace(f"./temp_artifacts/{old_name}", f"images/{new_name}")
-            raw_markdown_updated = raw_markdown_updated.replace(old_name, f"images/{new_name}")
+        md_cleaned = img_pattern.sub(replace_image_path, md_cleaned)
         
-        # Convert absolute paths to relative paths in raw markdown too
-        raw_markdown_updated = raw_markdown_updated.replace(str(output_path) + "/images/", "images/")
-        raw_markdown_updated = raw_markdown_updated.replace(str(images_dir) + "/", "images/")
+        # Update raw markdown too
+        raw_markdown_updated = img_pattern.sub(replace_image_path, raw_markdown)
+        
+        # Apply markdown cleaning (convert HTML tables to markdown)
+        print("🧹 Cleaning markdown output...")
+        md_cleaned = clean_markdown(md_cleaned)  # Using common_utils.clean_markdown
+        print(f"   ✅ Cleaned: {len(md_cleaned)} chars")
         
         # Save updated raw markdown
         with open(raw_md_path, 'w', encoding='utf-8') as f:
@@ -175,51 +235,55 @@ def main(config_path: str):
         # Save clean markdown
         clean_md_path = output_path / f"{job_id}.md"
         with open(clean_md_path, 'w', encoding='utf-8') as f:
-            f.write(clean_markdown)
+            f.write(md_cleaned)
         
-        print(f"   📝 Raw MD: {raw_md_path}")
-        print(f"   📝 Clean MD: {clean_md_path}")
+        print(f"   📝 Raw MD: {raw_md_path} ({len(raw_markdown_updated)} chars)")
+        print(f"   📝 Clean MD: {clean_md_path} ({len(md_cleaned)} chars)")
         
-        # ========== 4. EXTRACT BLOCKS FROM MARKDOWN ==========
+        # ========== 4. EXTRACT BLOCKS FROM MARKDOWN (schema mới) ==========
         print("📦 Extracting blocks from markdown...")
-        blocks = parse_markdown_to_blocks_simple(clean_markdown, image_mapping)
+        blocks = process_ocr_to_blocks(md_cleaned)
         
-        # Count pages
-        total_pages = len(set(b.get("page_idx", 0) for b in blocks)) if blocks else 1
+        # Count pages - estimate from blocks
+        total_pages = max(1, len(blocks) // 20) if blocks else 1
         
-        # ========== 5. SAVE BLOCKS.JSON (array format like MinerU) ==========
-        blocks_path = output_path / "blocks.json"
-        with open(blocks_path, 'w', encoding='utf-8') as f:
-            json.dump(blocks, f, ensure_ascii=False, indent=2)
-        print(f"   📦 Blocks: {blocks_path}")
-        
-        # ========== 6. SAVE RESULT SUMMARY ==========
-        image_count = len(list(images_dir.glob('*')))
-        
-        result_data = {
-            "status": "success",
-            "engine": "docling",
-            "total_pages": total_pages,
-            "blocks_count": len(blocks),
-            "images_count": image_count,
-            "files": {
-                "markdown": f"{job_id}.md",
-                "raw_markdown": f"{job_id}_raw.md",
-                "blocks": "blocks.json",
-                "images": "images/"
+        # ========== 5. BUILD DOCUMENT STRUCTURE (schema mới) ==========
+        document = {
+            "document": {
+                "metadata": {
+                    "engine": "Docling",
+                    "job_id": job_id,
+                    "total_pages": total_pages,
+                    "processed_at": datetime.now(timezone.utc).isoformat()
+                },
+                "content": [
+                    {
+                        "page_number": 1,
+                        "blocks": blocks
+                    }
+                ]
             }
         }
         
-        result_path = output_path / f"{job_id}_result.json"
-        with open(result_path, 'w', encoding='utf-8') as f:
-            json.dump(result_data, f, ensure_ascii=False, indent=2)
+        # ========== 6. SAVE OUTPUTS ==========
+        image_count = len(list(images_dir.glob('*')))
+        
+        saved_files = save_outputs(
+            output_dir=output_path,
+            job_id=job_id,
+            engine="docling",
+            raw_md=raw_markdown_updated,
+            clean_md=md_cleaned,
+            document=document,
+            total_pages=total_pages
+        )
         
         print(f"\n✅ [Docling Worker] Completed!")
         print(f"   📊 Blocks: {len(blocks)}, Pages: {total_pages}, Images: {image_count}")
         print(f"   📁 Output files:")
         print(f"      - {job_id}.md")
         print(f"      - {job_id}_raw.md")
-        print(f"      - blocks.json")
+        print(f"      - {job_id}.json")
         print(f"      - images/ ({image_count} files)")
         
         # Clear GPU cache

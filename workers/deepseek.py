@@ -35,14 +35,10 @@ def main(config_path: str):
     print(f"   Job ID: {job_id}")
     
     try:
-        # Import trong function để tránh conflict giữa các env
-        from app.services.ocr_service import (
-            pdf_to_images_high_quality,
-            preprocess_batch,
-            generate_ocr,
-            process_ocr_output,
-            extract_content
-        )
+        # Import từ đúng modules
+        from app.utils.utils import pdf_to_images_high_quality
+        from app.services.processor import preprocess_batch, generate_ocr
+        from app.utils.postprocess_md import process_ocr_output, extract_content, clean_markdown_universal
         from app.utils.postprocess_json import process_ocr_to_blocks
         from app.core.model_init import llm, sampling_params
         from app.config import PROMPT, CHUNK_SIZE
@@ -62,7 +58,7 @@ def main(config_path: str):
         
         print(f"📄 Total pages: {total_pages}")
         
-        # Process in batches
+        # Process in batches with progress logging
         all_blocks = []
         full_clean_md = ""
         full_raw_md = ""
@@ -70,18 +66,25 @@ def main(config_path: str):
         for i in range(0, total_pages, CHUNK_SIZE):
             start = i
             end = min(i + CHUNK_SIZE, total_pages)
-            print(f"📦 Processing batch: {start+1} -> {end}")
+            progress = (end / total_pages) * 100
+            print(f"📦 Processing pages {start+1}-{end}/{total_pages} ({progress:.1f}%)")
             
             # PDF to images
+            print(f"   🖼️  Converting PDF pages to images...")
             images = pdf_to_images_high_quality(input_path, start_page=start, end_page=end)
+            print(f"   ✅ Got {len(images)} images")
             
             # Preprocess
+            print(f"   🔧 Preprocessing batch...")
             batch_inputs, processed_images = preprocess_batch(images, PROMPT)
             
             # Inference
+            print(f"   🤖 Running DeepSeek OCR inference...")
             outputs = generate_ocr(llm, batch_inputs, sampling_params)
+            print(f"   ✅ Got {len(outputs)} outputs")
             
             # Post-process - save images to output_dir/images/
+            print(f"   📝 Post-processing outputs...")
             clean_md, raw_md, _ = process_ocr_output(outputs, processed_images, out_path=output_dir)
             full_clean_md += clean_md
             full_raw_md += raw_md if raw_md else ""
@@ -95,6 +98,8 @@ def main(config_path: str):
                 blocks = process_ocr_to_blocks(cleaned, page_idx=page_idx)
                 all_blocks.extend(blocks)
             
+            print(f"   ✅ Batch complete: {len(blocks)} blocks extracted")
+            
             # Clear GPU cache
             if torch.cuda.is_available():
                 torch.cuda.empty_cache()
@@ -105,6 +110,43 @@ def main(config_path: str):
         
         # Get original filename
         original_filename = Path(input_path).name
+        
+        # Apply markdown cleaning
+        print(f"🧹 Cleaning markdown output...")
+        full_clean_md = clean_markdown_universal(full_clean_md)
+        print(f"   ✅ Cleaned: {len(full_clean_md)} chars")
+        
+        # Build document structure theo schema mới
+        print("📦 Building document structure...")
+        
+        # Group blocks by page
+        pages_content = {}
+        for block in all_blocks:
+            # Use first page if page_idx not present 
+            page_num = 1  # DeepSeek doesn't track page info in blocks
+            if page_num not in pages_content:
+                pages_content[page_num] = []
+            pages_content[page_num].append(block)
+        
+        # Build content array
+        content = []
+        for page_num in sorted(pages_content.keys()):
+            content.append({
+                "page_number": page_num,
+                "blocks": pages_content[page_num]
+            })
+        
+        document = {
+            "document": {
+                "metadata": {
+                    "engine": "DeepSeek",
+                    "job_id": job_id,
+                    "total_pages": total_pages,
+                    "processed_at": datetime.now(timezone.utc).isoformat()
+                },
+                "content": content
+            }
+        }
         
         # 1. Save Raw Markdown
         raw_md_path = os.path.join(output_dir, f"{job_id}_raw.md")
@@ -118,25 +160,27 @@ def main(config_path: str):
             f.write(full_clean_md)
         print(f"💾 Saved clean markdown: {clean_md_path}")
         
-        # 3. Save Blocks JSON (array format like MinerU)
-        blocks_path = os.path.join(output_dir, "blocks.json")
-        with open(blocks_path, "w", encoding="utf-8") as f:
-            json.dump(all_blocks, f, ensure_ascii=False, indent=2)
-        print(f"💾 Saved blocks: {blocks_path}")
+        # 3. Save Document JSON (schema mới)
+        doc_path = os.path.join(output_dir, f"{job_id}.json")
+        with open(doc_path, "w", encoding="utf-8") as f:
+            json.dump(document, f, ensure_ascii=False, indent=2)
+        print(f"💾 Saved document: {doc_path}")
         
         # 4. Save result summary
         output_json = Path(output_dir) / f"{job_id}_result.json"
         result = {
             "status": "success",
             "engine": "deepseek",
+            "job_id": job_id,
             "total_pages": total_pages,
-            "blocks_count": len(all_blocks),
-            "files": {
-                "raw_md": f"{job_id}_raw.md",
-                "clean_md": f"{job_id}.md",
-                "blocks": "blocks.json",
-                "images": "images/"
-            }
+            "total_blocks": len(all_blocks),
+            "output_files": {
+                "raw_markdown": f"{job_id}_raw.md",
+                "clean_markdown": f"{job_id}.md",
+                "document": f"{job_id}.json",
+                "images_dir": "images/"
+            },
+            "processed_at": datetime.now(timezone.utc).isoformat()
         }
         
         with open(output_json, 'w', encoding='utf-8') as f:
@@ -146,7 +190,7 @@ def main(config_path: str):
         print(f"   Output files:")
         print(f"   - {raw_md_path}")
         print(f"   - {clean_md_path}")
-        print(f"   - {blocks_path}")
+        print(f"   - {doc_path}")
         print(f"   - {output_dir}/images/")
         
         return 0

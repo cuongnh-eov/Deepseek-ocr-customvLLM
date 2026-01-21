@@ -2,7 +2,7 @@ import pika
 import json
 import time
 import logging
-from app.config import RABBIT_URL
+from app.config import RABBIT_URL, MINIO_BUCKET_NAME
 
 logger = logging.getLogger(__name__)
 
@@ -23,10 +23,11 @@ def send_finished_notification(job_id: str):
         channel.queue_declare(queue='job_finished', durable=True)
 
         # 3. Tạo nội dung tin nhắn theo schema mong muốn
+        # Dùng MINIO_BUCKET_NAME từ config thay vì hardcode
         message = {
             "document_id": job_id,
-            "minio_object_name": f"ocr_results/{job_id}/{job_id}.json",
-            "bucket_name": "documents",
+            "minio_object_name": f"{job_id}/{job_id}.json",
+            "bucket_name": MINIO_BUCKET_NAME,
             "file_type": "json",
             "timestamp": time.strftime('%Y-%m-%dT%H:%M:%SZ')
         }

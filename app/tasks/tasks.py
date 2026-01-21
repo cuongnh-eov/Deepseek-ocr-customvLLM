@@ -65,7 +65,7 @@ def process_ocr_with_model_task(self, job_id: str, model: str):
         self.update_state(state='PROGRESS', meta={'job_id': job_id, 'model': model})
         
         # Import dependencies
-        from app.services.ocr_service_multi_env import process_job_with_multi_env
+        from app.services.ocr_service import process_job_with_multi_env
         
         # Execute trong conda environment tương ứng
         result = process_job_with_multi_env(job_id, model)

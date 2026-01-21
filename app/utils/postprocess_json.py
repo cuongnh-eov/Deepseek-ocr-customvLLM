@@ -27,52 +27,59 @@ from typing import List, Dict, Any
 from app.utils.utils import apply_regex_heuristics, validate_financial_rows # Import từ utils
 
 def process_ocr_to_blocks(markdown_text: str, page_idx: int = 0) -> List[Dict[str, Any]]:
-    """Process OCR output theo format content_list chuẩn."""
-    content_list = []
+    """
+    Process OCR output theo format schema chuẩn từ b.py.
+    
+    Block types:
+    - {"type": "paragraph", "text": "..."}
+    - {"type": "heading", "level": N, "text": "..."}
+    - {"type": "image", "source": "..."}
+    - {"type": "table", "table_id": "tbl_XX", "rows": [[...]], "validation": "..."}
+    """
+    blocks = []
     lines = markdown_text.strip().split('\n')
     
     in_markdown_table = False
     current_markdown_lines = []
+    table_id_counter = 1
     current_paragraph = ""
-    table_caption = []
-    image_caption = []
-    image_counter = 0  # Track image index per page
+    image_counter = 0
     
     def finalize_paragraph():
         nonlocal current_paragraph
         if current_paragraph.strip():
             processed_text = apply_regex_heuristics(current_paragraph.strip())
-            content_list.append({
-                "type": "text",
-                "text": processed_text,
-                "page_idx": page_idx
+            blocks.append({
+                "type": "paragraph",
+                "text": processed_text
             })
             current_paragraph = ""
             
     def finalize_markdown_table():
-        nonlocal in_markdown_table, current_markdown_lines, table_caption
+        nonlocal in_markdown_table, current_markdown_lines, table_id_counter
         if current_markdown_lines:
             try:
-                data_rows = [line.strip('|').split('|') for line in current_markdown_lines if not line.strip().startswith('|---|')]
+                data_rows = [
+                    line.strip('|').split('|') 
+                    for line in current_markdown_lines 
+                    if not line.strip().startswith('|---|') and not re.match(r'^\|[-:| ]+\|$', line.strip())
+                ]
                 cleaned_rows = [[cell.strip() for cell in row] for row in data_rows]
                 
                 if len(cleaned_rows) >= 1:
-                    # Tạo markdown table string
-                    table_body = '\n'.join(['|' + '|'.join(row) + '|' for row in cleaned_rows])
-                    content_list.append({
+                    val_result = validate_financial_rows(cleaned_rows)
+                    blocks.append({
                         "type": "table",
-                        "text": table_body,
-                        "table_body": table_body,
-                        "table_caption": table_caption[0] if table_caption else "",
-                        "page_idx": page_idx
+                        "table_id": f"tbl_{table_id_counter:02d}",
+                        "rows": cleaned_rows,
+                        "validation": val_result
                     })
-                    table_caption = []
+                    table_id_counter += 1
             except Exception:
                 finalize_paragraph()
-                content_list.append({
-                    "type": "text",
-                    "text": "\n".join(current_markdown_lines),
-                    "page_idx": page_idx
+                blocks.append({
+                    "type": "paragraph",
+                    "text": "\n".join(current_markdown_lines)
                 })
         in_markdown_table = False
         current_markdown_lines = []
@@ -80,13 +87,16 @@ def process_ocr_to_blocks(markdown_text: str, page_idx: int = 0) -> List[Dict[st
     for line in lines:
         line = line.strip()
         
-        # 1. Heading (kết hợp với paragraph tiếp theo)
+        # 1. Heading
         heading_match = re.match(r'^(#+)\s*(.*)', line)
         if heading_match:
             finalize_markdown_table()
             finalize_paragraph()
-            # Heading coi như text
-            current_paragraph = heading_match.group(2).strip()
+            blocks.append({
+                "type": "heading",
+                "level": len(heading_match.group(1)),
+                "text": heading_match.group(2).strip()
+            })
             continue
             
         # 2. HTML Table
@@ -96,15 +106,14 @@ def process_ocr_to_blocks(markdown_text: str, page_idx: int = 0) -> List[Dict[st
             try:
                 table_rows = parse_html_table(line)
                 if table_rows:
-                    table_body = '\n'.join(['|' + '|'.join(row) + '|' for row in table_rows])
-                    content_list.append({
+                    val_result = validate_financial_rows(table_rows)
+                    blocks.append({
                         "type": "table",
-                        "text": table_body,
-                        "table_body": table_body,
-                        "table_caption": table_caption[0] if table_caption else "",
-                        "page_idx": page_idx
+                        "table_id": f"tbl_{table_id_counter:02d}",
+                        "rows": table_rows,
+                        "validation": val_result
                     })
-                    table_caption = []
+                    table_id_counter += 1
                 else:
                     current_paragraph = line
                     finalize_paragraph()
@@ -137,19 +146,15 @@ def process_ocr_to_blocks(markdown_text: str, page_idx: int = 0) -> List[Dict[st
             finalize_paragraph()
             img_path = image_match.group(1).strip()
             
-            # Reformat: images/something.png -> images/{page_idx}_{image_counter}.png
-            # Extract file extension
-            ext = img_path.split('.')[-1] if '.' in img_path else 'png'
+            # Reformat path to standard format
+            ext = img_path.split('.')[-1] if '.' in img_path else 'jpg'
             reformatted_path = f"images/{page_idx}_{image_counter}.{ext}"
             
-            content_list.append({
+            blocks.append({
                 "type": "image",
-                "img_path": reformatted_path,
-                "image_caption": image_caption[0] if image_caption else "",
-                "page_idx": page_idx
+                "source": reformatted_path
             })
             image_counter += 1
-            image_caption = []
             continue
 
         if not in_markdown_table:
@@ -160,4 +165,4 @@ def process_ocr_to_blocks(markdown_text: str, page_idx: int = 0) -> List[Dict[st
             
     finalize_markdown_table()
     finalize_paragraph()
-    return content_list
+    return blocks

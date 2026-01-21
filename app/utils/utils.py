@@ -17,13 +17,13 @@ from app.config import MODEL_PATH, INPUT_PATH, OUTPUT_PATH, PROMPT, SKIP_REPEAT,
 
 from PIL import Image, ImageDraw, ImageFont
 import numpy as np
-from app.core.engine.ocr_engine import DeepseekOCRForCausalLM
+from app.core.engine.deepseek_model import DeepseekOCRForCausalLM
 
 from vllm.model_executor.models.registry import ModelRegistry
 
 from vllm import LLM, SamplingParams
-from process.ngram_norepeat import NoRepeatNGramLogitsProcessor
-from process.image_process import DeepseekOCRProcessor
+from app.core.ngram_norepeat import NoRepeatNGramLogitsProcessor
+from app.core.image_process import DeepseekOCRProcessor
 
 
 

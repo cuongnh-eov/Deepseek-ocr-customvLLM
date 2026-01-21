@@ -12,14 +12,14 @@ from app.config import MODEL_PATH, INPUT_PATH, OUTPUT_PATH, PROMPT, SKIP_REPEAT,
 
 from PIL import Image, ImageDraw, ImageFont
 import numpy as np
-from app.core.engine.ocr_engine import DeepseekOCRForCausalLM
+from app.core.engine.deepseek_model import DeepseekOCRForCausalLM
 
 from vllm.model_executor.models.registry import ModelRegistry
 
 from vllm import LLM, SamplingParams
-from process.ngram_norepeat import NoRepeatNGramLogitsProcessor
-from process.image_process import DeepseekOCRProcessor
-from process.image_process import detect_and_correct_skew, crop_flexible_pixels
+from app.core.ngram_norepeat import NoRepeatNGramLogitsProcessor
+from app.core.image_process import DeepseekOCRProcessor
+from app.core.image_process import detect_and_correct_skew, crop_flexible_pixels
 
 
 
@@ -48,6 +48,59 @@ def extract_content(text: str, job_id: str) -> str:
     text = text.replace("\\coloneqq", ":=").replace("\\eqqcolon", "=:")
     text = text.replace("\n\n\n\n", "\n\n").replace("\n\n\n", "\n\n")
     return text
+
+
+def clean_markdown_universal(text: str) -> str:
+    """
+    Làm sạch markdown output cho DeepSeek:
+    - DeepSeek đã output markdown tables trực tiếp (nhờ whitelist token mechanism)
+    - KHÔNG cần convert HTML tables vì DeepSeek không output HTML
+    - Chuẩn hóa spacing và newlines
+    - Fix LaTeX symbols
+    - Loại bỏ tokens thừa
+    - Chuẩn hóa image paths
+    """
+    if not text:
+        return ""
+    
+    # DeepSeek sử dụng whitelist_token_ids={128821, 128822} cho <td>, </td>
+    # Output của nó là markdown table format trực tiếp, không cần convert
+    
+    # 1. Remove special tokens
+    text = text.replace("<｜end▁of▁sentence｜>", "")
+    text = text.replace("<|endoftext|>", "")
+    
+    # 2. Fix LaTeX symbols
+    text = text.replace("\\coloneqq", ":=")
+    text = text.replace("\\eqqcolon", "=:")
+    
+    # 3. Normalize newlines (max 2 consecutive)
+    text = re.sub(r'\n{3,}', '\n\n', text)
+    
+    # 4. Normalize spaces (max 1 consecutive) - chỉ trong dòng, không ảnh hưởng newlines
+    lines = text.split('\n')
+    cleaned_lines = []
+    for line in lines:
+        # Normalize multiple spaces
+        cleaned_lines.append(re.sub(r'[ \t]{2,}', ' ', line).rstrip())
+    text = '\n'.join(cleaned_lines)
+    
+    # 5. Clean up heading spacing
+    text = re.sub(r'\n(#+)', r'\n\n\1', text)
+    text = re.sub(r'(#+[^\n]+)\n([^#\n])', r'\1\n\n\2', text)
+    
+    # 6. Normalize image paths - ensure consistent format
+    def normalize_img_path(match):
+        alt = match.group(1)
+        path = match.group(2)
+        filename = os.path.basename(path)
+        if not path.startswith('images/'):
+            return f'![{alt}](images/{filename})'
+        return match.group(0)
+    
+    text = re.sub(r'!\[([^\]]*)\]\(([^)]+)\)', normalize_img_path, text)
+    
+    return text.strip()
 
 
 def re_match(text):
