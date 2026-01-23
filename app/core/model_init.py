@@ -37,7 +37,7 @@ def init_llm():
     except Exception as e:
             print(f"🚨 CẢNH BÁO: Không thể khởi tạo vLLM (DeepSeek).")
             print(f"🚨 Chi tiết lỗi: {e}")
-            print(f"🛡️ Worker sẽ chạy ở chế độ CHỈ TESSERACT.")
+            print(f"🛡️ Worker sẽ chạy ở chế độ CHỈ DOCLING.")
             return None
 def get_sampling_params():
     """Get sampling parameters"""

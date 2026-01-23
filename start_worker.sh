@@ -24,7 +24,13 @@ export MINIO_ENDPOINT="http://localhost:9000"
 
 # Start Celery Worker
 echo "🔧 Starting Celery Worker..."
-echo "   Concurrency: 12 workers"
+echo "   Queue: celery (xử lý OCR tasks)"
+echo "   Concurrency: 1 worker (GPU)"
+echo ""
+echo "⚠️  Lưu ý: Consumer queue_uploads chạy riêng bằng start_consumer.sh"
 echo ""
 
-celery -A app.core.celery_app worker --loglevel=info
+celery -A app.core.celery_app worker \
+    -Q celery \
+    --loglevel=info \
+    --concurrency=1

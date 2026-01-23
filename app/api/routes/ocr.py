@@ -5,6 +5,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Optional
 from enum import Enum
+from io import BytesIO
 from fastapi import APIRouter, Depends, UploadFile, File, HTTPException, Form
 from fastapi.responses import FileResponse
 from sqlalchemy.orm import Session
@@ -17,7 +18,7 @@ from app.schemas.schemas import (
 
 from app.core.database import get_db
 from app.models.documents import OCRJob, JobStatus
-from app.config import UPLOAD_PATH, OUTPUT_PATH, MAX_UPLOAD_MB
+from app.config import UPLOAD_PATH, OUTPUT_PATH, MAX_UPLOAD_MB, QUEUE_UPLOADS
 
 #router chung cho tất cả endpoint OCR
 ocr_router = APIRouter(prefix="/api/v1/ocr", tags=["OCR Documents"])
@@ -35,101 +36,98 @@ def _safe_filename(name: str) -> str:
 
 # --- ENDPOINTS ---
 
-@ocr_router.post("/upload", response_model=OCRResponse)
-async def upload_document(
-    file: UploadFile = File(...), 
-    model: OCRModelType = OCRModelType.AUTO,
-    db: Session = Depends(get_db)
-):
-    """
-    Tiếp nhận file và đẩy vào hàng đợi.
-    Sử dụng OCRResponse để validate đầu ra.
+# @ocr_router.post("/upload", response_model=OCRResponse)
+# async def upload_document(
+#     file: UploadFile = File(...), 
+#     model: OCRModelType = OCRModelType.AUTO,
+#     db: Session = Depends(get_db)
+# ):
+#     """
+#     Tiếp nhận file và đẩy vào hàng đợi.
+#     Sử dụng OCRResponse để validate đầu ra.
     
-    Parameters:
-    -----------
-    file: UploadFile
-        File PDF cần xử lý
-    model: OCRModelType (optional, default: auto)
-        Model để xử lý: auto, deepseek, mineru, docling
-    """
-    if not file.filename.lower().endswith(".pdf"):
-        raise HTTPException(status_code=400, detail="Chỉ hỗ trợ định dạng PDF.")
+#     Parameters:
+#     -----------
+#     file: UploadFile
+#         File PDF cần xử lý
+#     model: OCRModelType (optional, default: auto)
+#         Model để xử lý: auto, deepseek, mineru, docling
+#     """
+#     if not file.filename.lower().endswith(".pdf"):
+#         raise HTTPException(status_code=400, detail="Chỉ hỗ trợ định dạng PDF.")
 
-    job_id = uuid.uuid4().hex
+#     job_id = uuid.uuid4().hex
     
-    try:
-        data = await file.read()
-        size_mb = round(len(data) / (1024 * 1024), 2)
+#     try:
+#         data = await file.read()
+#         size_mb = round(len(data) / (1024 * 1024), 2)
         
-        if size_mb > MAX_UPLOAD_MB:
-            raise HTTPException(status_code=413, detail=f"File quá lớn. Giới hạn: {MAX_UPLOAD_MB}MB")
+#         if size_mb > MAX_UPLOAD_MB:
+#             raise HTTPException(status_code=413, detail=f"File quá lớn. Giới hạn: {MAX_UPLOAD_MB}MB")
         
-        clean_name = _safe_filename(file.filename)
+#         clean_name = _safe_filename(file.filename)
 
-        # Đảm bảo thư mục tồn tại trước khi ghi
-        os.makedirs(UPLOAD_PATH, exist_ok=True)
-        saved_pdf_path = os.path.join(UPLOAD_PATH, f"{job_id}_{clean_name}")
+#         # Đảm bảo thư mục tồn tại trước khi ghi
+#         os.makedirs(UPLOAD_PATH, exist_ok=True)
+#         saved_pdf_path = os.path.join(UPLOAD_PATH, f"{job_id}_{clean_name}")
         
-        with open(saved_pdf_path, "wb") as f:
-            f.write(data)
+#         with open(saved_pdf_path, "wb") as f:
+#             f.write(data)
             
-    except Exception as e:
-        raise HTTPException(status_code=500, detail=f"Lỗi lưu file: {str(e)}")
+#     except Exception as e:
+#         raise HTTPException(status_code=500, detail=f"Lỗi lưu file: {str(e)}")
     
-    # Auto-detect model nếu chọn AUTO
-    selected_model = model.value
-    if selected_model == "auto":
-        if size_mb > 2:
-            selected_model = "mineru"
-        else:
-            selected_model = "deepseek"
+#     # Auto-detect model nếu chọn AUTO
+#     selected_model = model.value
+#     if selected_model == "auto":
+#         if size_mb > 2:
+#             selected_model = "mineru"
+#         else:
+#             selected_model = "deepseek"
     
-    try:
-        new_job = OCRJob(
-            job_id=job_id,
-            filename=clean_name,
-            input_path=saved_pdf_path,
-            file_size_mb=size_mb,
-            status=JobStatus.QUEUED,
-            created_at=datetime.now(timezone.utc),
-            ocr_model=selected_model
-        )
-        db.add(new_job)
-        db.commit()
-    except Exception as e:
-        if os.path.exists(saved_pdf_path):
-            os.remove(saved_pdf_path)
-        raise HTTPException(status_code=500, detail=f"Lỗi Database: {str(e)}")
+#     try:
+#         new_job = OCRJob(
+#             job_id=job_id,
+#             filename=clean_name,
+#             input_path=saved_pdf_path,
+#             file_size_mb=size_mb,
+#             status=JobStatus.QUEUED,
+#             created_at=datetime.now(timezone.utc),
+#             ocr_model=selected_model
+#         )
+#         db.add(new_job)
+#         db.commit()
+#     except Exception as e:
+#         if os.path.exists(saved_pdf_path):
+#             os.remove(saved_pdf_path)
+#         raise HTTPException(status_code=500, detail=f"Lỗi Database: {str(e)}")
 
-    try:
-        from app.tasks.tasks import process_ocr_with_model_task
-        process_ocr_with_model_task.delay(job_id, selected_model)
-    except Exception as e:
-        new_job.status = JobStatus.FAILED
-        new_job.error = f"Queue Error: {str(e)}"
-        db.commit()
-        raise HTTPException(status_code=500, detail="Không thể đẩy job vào hàng đợi.")
+#     try:
+#         from app.tasks.tasks import process_ocr_with_model_task
+#         process_ocr_with_model_task.delay(job_id, selected_model)
+#     except Exception as e:
+#         new_job.status = JobStatus.FAILED
+#         new_job.error = f"Queue Error: {str(e)}"
+#         db.commit()
+#         raise HTTPException(status_code=500, detail="Không thể đẩy job vào hàng đợi.")
 
-    return {
-        "job_id": job_id,
-        "status": JobStatus.QUEUED,
-        "message": f"Tài liệu đã được tiếp nhận. Model: {selected_model.upper()}"
-    }
+#     return {
+#         "job_id": job_id,
+#         "status": JobStatus.QUEUED,
+#         "message": f"Tài liệu đã được tiếp nhận. Model: {selected_model.upper()}"
+#     }
 
 
 @ocr_router.get("/result/{job_id}", response_model=DocumentResponseSchema)
 def get_full_result(job_id: str, db: Session = Depends(get_db)):
     """
-    Endpoint mới: Trả về kết quả OCR chi tiết dưới dạng Structured JSON 
-    Dựa trên bộ Schema phức tạp bạn đã viết.
+    Trả về kết quả OCR chi tiết dưới dạng Structured JSON 
     """
     job = db.query(OCRJob).filter(OCRJob.job_id == job_id).first()
     
     if not job:
         raise HTTPException(status_code=404, detail="Không tìm thấy mã Job.")
     
-    # Nếu job thành công, FastAPI sẽ tự động map dữ liệu từ DB (job) 
-    # vào DocumentResponseSchema nhờ cấu hình from_attributes = True
     return job
 
 
@@ -150,53 +148,286 @@ def get_job_status(job_id: str, db: Session = Depends(get_db)):
         "error": job.error
     }
 
-from minio.deleteobjects import DeleteObject
-from minio import Minio # Giả sử bạn dùng thư viện minio
-from app.config import MINIO_ENDPOINT, MINIO_ACCESS_KEY, MINIO_SECRET_KEY, MINIO_BUCKET_NAME
 
-# 📌 GỢI Ý: Import MinIOHelper từ minio_helper.py để sử dụng download
-# from app.utils.minio_helper import get_minio_helper
-# Khởi tạo client (nên để trong file config hoặc dependency)
+@ocr_router.get("/job/{job_id}")
+def get_job_details(job_id: str, db: Session = Depends(get_db)):
+    """
+    🆕 Endpoint để query chi tiết job (DYNAMIC - lúc nào cũng có dữ liệu mới nhất)
+    
+    Returns:
+    --------
+    {
+        "job_id": "uuid",
+        "filename": "document.pdf",
+        "status": "PENDING|RUNNING|SUCCESS|FAILED",
+        "created_at": "2025-01-23T10:00:00Z",
+        "updated_at": "2025-01-23T10:05:00Z",
+        "num_pages": 10,
+        "processing_time": 5.45,
+        "error": null,
+        "result_path": "minio://...",
+        "minio_json_url": "minio://...",
+        "ocr_model": "deepseek|mineru|docling|auto"
+    }
+    
+    Example:
+    --------
+    curl http://localhost:8001/api/v1/ocr/job/a1b2c3d4-e5f6-7890-abcd-ef1234567890
+    """
+    job = db.query(OCRJob).filter(OCRJob.job_id == job_id).first()
+    
+    if not job:
+        raise HTTPException(status_code=404, detail=f"Job {job_id} không tồn tại.")
+    
+    return {
+        "job_id": job.job_id,
+        "filename": job.filename,
+        "status": job.status.value if job.status else None,
+        "created_at": job.created_at.isoformat() if job.created_at else None,
+        "updated_at": job.updated_at.isoformat() if job.updated_at else None,
+        "num_pages": job.num_pages,
+        "processing_time": job.processing_time,
+        "error": job.error,
+        "result_path": job.result_path,
+        "minio_json_url": job.minio_json_url,
+        "ocr_model": job.ocr_model,
+        "file_size_mb": job.file_size_mb,
+    }
+
+
+@ocr_router.get("/download/{job_id}/{file_type}")
+def download_result(job_id: str, file_type: str, db: Session = Depends(get_db)):
+    """
+    Download kết quả OCR từ MinIO
+    
+    Args:
+        job_id: ID của job
+        file_type: "md" hoặc "json"
+    
+    Returns:
+        Presigned URL để download trực tiếp từ MinIO (valid 1 hour)
+    
+    Example:
+        GET /api/v1/ocr/download/abc123/md
+        GET /api/v1/ocr/download/abc123/json
+    """
+    if file_type not in ["md", "json"]:
+        raise HTTPException(status_code=400, detail="file_type phải là 'md' hoặc 'json'")
+    
+    job = db.query(OCRJob).filter(OCRJob.job_id == job_id).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Không tìm thấy Job")
+    
+    if job.status != JobStatus.SUCCESS:
+        raise HTTPException(
+            status_code=400, 
+            detail=f"Job chưa hoàn thành. Status hiện tại: {job.status.value}"
+        )
+    
+    # Lấy presigned URL từ MinIO
+    from app.utils.minio_helper import get_minio_helper
+    minio_helper = get_minio_helper()
+    
+    download_url = minio_helper.get_result_url(job_id, file_type)
+    
+    if not download_url:
+        raise HTTPException(status_code=404, detail=f"Không tìm thấy file result.{file_type} trên MinIO")
+    
+    return {
+        "job_id": job_id,
+        "file_type": file_type,
+        "download_url": download_url,
+        "expires_in": "1 hour"
+    }
+
+
+from minio.deleteobjects import DeleteObject
+from minio import Minio
+from app.config import MINIO_ENDPOINT, MINIO_ACCESS_KEY, MINIO_SECRET_KEY, MINIO_BUCKET_NAME
+from app.schemas.schemas import MinIODocumentMessage
+
 endpoint = MINIO_ENDPOINT.replace("http://", "").replace("https://", "")
 
-minio_client = Minio(
-    endpoint,
-    access_key=MINIO_ACCESS_KEY,
-    secret_key=MINIO_SECRET_KEY,
-    secure=False
-)
-
-@ocr_router.post("/process-from-minio", response_model=OCRResponse)
-def process_file_from_minio(minio_object_path: str, db: Session = Depends(get_db)):
+@ocr_router.post("/upload", response_model=OCRResponse)
+async def upload_document(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db)
+):
     """
-    📌 NEW ENDPOINT - Nhận file từ MinIO để xử lý
-    
-    Cách dùng:
-    POST /api/v1/ocr/process-from-minio
-    Body: {"minio_object_path": "folder/document.pdf"}
+    🚀 Upload document để xử lý OCR qua RabbitMQ + MinIO flow
     
     Flow:
-    1. Download file từ MinIO → local temp directory
-    2. Tạo OCRJob như bình thường
-    3. Queue task để xử lý
-    4. Return job_id
+    1. Upload file local
+    2. Upload lên MinIO (document-uploads bucket)
+    3. Gửi message vào RabbitMQ queue_uploads
+    4. Consumer nhận → Dispatch Celery task
+    5. Worker xử lý OCR
     
-    📌 GỢI Ý IMPLEMENTATION:
-    1. Import MinIOHelper: from app.utils.minio_helper import get_minio_helper
-    2. Download file: helper = get_minio_helper(); helper.download_file(minio_object_path, local_path)
-    3. Kiểm tra file download thành công
-    4. Tạo OCRJob như upload endpoint
-    5. Queue task như upload endpoint
-    6. Return job_id
+    Parameters:
+    -----------
+    file: UploadFile
+        File PDF cần xử lý
     
-    Tương tự code trong upload_document():
-    - job_id = uuid.uuid4().hex
-    - new_job = OCRJob(...)
-    - process_ocr_document_task.delay(job_id)
-    - return OCRResponse
+    Returns:
+    --------
+    OCRResponse với job_id
+    
+    Example:
+    --------
+    ```bash
+    curl -X POST "http://localhost:8001/api/v1/ocr/upload" \\
+         -F "file=@document.pdf"
+    ```
     """
-    pass  # TODO: Implement
+    if not file.filename.lower().endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="Chỉ hỗ trợ định dạng PDF.")
 
+    job_id = uuid.uuid4().hex
+    
+    try:
+        # Read file
+        data = await file.read()
+        size_mb = round(len(data) / (1024 * 1024), 2)
+        
+        if size_mb > MAX_UPLOAD_MB:
+            raise HTTPException(
+                status_code=413, 
+                detail=f"File quá lớn. Giới hạn: {MAX_UPLOAD_MB}MB"
+            )
+        
+        clean_name = _safe_filename(file.filename)
+        
+        # Upload lên MinIO (document-uploads bucket)
+        from app.utils.minio_helper import MinIOHelper
+        from app.config import MINIO_INPUT_BUCKET
+        
+        minio = MinIOHelper()
+        minio_object_name = f"{job_id}/{clean_name}"
+        
+        success = minio.client.put_object(
+            bucket_name=MINIO_INPUT_BUCKET,
+            object_name=minio_object_name,
+            data=BytesIO(data),
+            length=len(data),
+            content_type="application/pdf"
+        )
+        
+        if not success:
+            raise Exception("Failed to upload to MinIO")
+        
+        # Create job record
+        new_job = OCRJob(
+            job_id=job_id,
+            filename=clean_name,
+            input_path=minio_object_name,  # MinIO path
+            file_size_mb=size_mb,
+            status=JobStatus.PENDING,
+            created_at=datetime.now(timezone.utc),
+            ocr_model="auto"
+        )
+        db.add(new_job)
+        db.commit()
+        
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Lỗi upload: {str(e)}")
+
+    try:
+        # Gửi message vào RabbitMQ queue_uploads
+        import pika
+        import json
+        from app.config import RABBIT_URL, QUEUE_UPLOADS
+        
+        params = pika.URLParameters(RABBIT_URL)
+        connection = pika.BlockingConnection(params)
+        channel = connection.channel()
+        
+        # Declare queue
+        channel.queue_declare(queue=QUEUE_UPLOADS, durable=True)
+        
+        # Gửi message
+        message = {
+            "document_id": job_id,
+            "filename": clean_name,
+            "minio_object_name": minio_object_name,
+            "minio_uri": f"minio://{MINIO_INPUT_BUCKET}/{minio_object_name}",
+            "status": "uploaded"
+        }
+        
+        channel.basic_publish(
+            exchange='',
+            routing_key=QUEUE_UPLOADS,
+            body=json.dumps(message),
+            properties=pika.BasicProperties(delivery_mode=2)
+        )
+        
+        connection.close()
+        
+    except Exception as e:
+        new_job.status = JobStatus.FAILED
+        new_job.error = f"Queue Error: {str(e)}"
+        db.commit()
+        raise HTTPException(
+            status_code=500, 
+            detail=f"Không thể gửi message: {str(e)}"
+        )
+
+    return {
+        "job_id": job_id,
+        "status": JobStatus.PENDING,
+        "message": "Document uploaded successfully. Processing started."
+    }
+
+
+
+async def receive_minio_document_webhook(message: MinIODocumentMessage):
+    """
+    🆕 Webhook Endpoint - Nhận message khi file được upload lên MinIO
+    
+    Upload service POST tới endpoint này:
+    {
+        "document_id": "uuid-cua-document",
+        "filename": "ten-file-goc.pdf",
+        "minio_object_name": "uuid-cua-document/ten-file-goc.pdf",
+        "minio_uri": "minio://document-uploads/uuid-cua-document/ten-file-goc.pdf",
+        "status": "uploaded"
+    }
+    
+    Flow:
+    1. Tạo OCRJob trong DB (status = PENDING)
+    2. Dispatch Celery task để download & process
+    3. Return job_id
+    """
+    try:
+        from app.tasks.tasks import consume_minio_document_message_task
+        
+        message_dict = message.dict()
+        
+        # Dispatch task
+        task = consume_minio_document_message_task.apply_async(
+            args=(message_dict,),
+            queue='document-uploads'
+        )
+        
+        return {
+            "job_id": message.document_id,
+            "status": "accepted",
+            "message": "Document received. Processing will start shortly.",
+            "tracking_url": f"/api/v1/ocr/job/{message.document_id}",
+            "task_id": task.id,
+        }
+        
+    except Exception as e:
+        import logging
+        logging.error(f"Error in minio-webhook: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error processing webhook: {str(e)}"
+        )
+        logging.error(f"Error in minio-webhook: {e}", exc_info=True)
+        raise HTTPException(
+            status_code=500,
+            detail=f"Error processing webhook: {str(e)}"
+        )
 
 @ocr_router.delete("/documents/{id}")
 def delete_document(id: str, db: Session = Depends(get_db)):
@@ -382,35 +613,35 @@ async def upload_document_with_model(
     }
 
 
-@ocr_router.get("/check-environments")
-def check_conda_environments():
-    """
-    📌 UTILITY ENDPOINT - Kiểm tra các conda environments
+# @ocr_router.get("/check-environments")
+# def check_conda_environments():
+#     """
+
     
-    Returns:
-    --------
-    Dict với status của từng conda environment:
-    - vllm: DeepSeek
-    - vllm_doc: Docling
-    - mineru: MinerU
+#     Returns:
+#     --------
+#     Dict với status của từng conda environment:
+#     - vllm: DeepSeek
+#     - vllm_doc: Docling
+#     - mineru: MinerU
     
-    Example:
-    --------
-    ```bash
-    curl http://localhost:8001/api/v1/ocr/check-environments
-    ```
-    """
-    from app.core.multi_env_executor import get_multi_env_executor
+#     Example:
+#     --------
+#     ```bash
+#     curl http://localhost:8001/api/v1/ocr/check-environments
+#     ```
+#     """
+#     from app.core.multi_env_executor import get_multi_env_executor
     
-    executor = get_multi_env_executor()
-    envs = executor.check_conda_envs()
+#     executor = get_multi_env_executor()
+#     envs = executor.check_conda_envs()
     
-    return {
-        "status": "checked",
-        "environments": {
-            "vllm (deepseek)": envs.get("vllm", False),
-            "vllm_doc (docling)": envs.get("vllm_doc", False),
-            "mineru": envs.get("mineru", False),
-        },
-        "all_ready": all(envs.values())
-    }
+#     return {
+#         "status": "checked",
+#         "environments": {
+#             "vllm (deepseek)": envs.get("vllm", False),
+#             "vllm_doc (docling)": envs.get("vllm_doc", False),
+#             "mineru": envs.get("mineru", False),
+#         },
+#         "all_ready": all(envs.values())
+#     }

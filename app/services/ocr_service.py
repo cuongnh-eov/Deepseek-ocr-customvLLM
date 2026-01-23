@@ -2,7 +2,6 @@
 OCR Service với Multi-Environment Support
 Xử lý OCR jobs trong các conda environments khác nhau
 """
-
 import os
 import logging
 from datetime import datetime, timezone
@@ -23,12 +22,14 @@ def get_db_session() -> Session:
     return SessionLocal()
 
 
+#allow push args via key value pair ::: Kwargs
 def update_job_status(db: Session, job: OCRJob, status: JobStatus, **kwargs) -> None:
-    """Cập nhật trạng thái job vào DB."""
+    """Update job to Database """
+    #iteration over kwargs to set additional fields
     for key, value in kwargs.items():
-        if hasattr(job, key):
-            setattr(job, key, value)
-    
+        if hasattr(job, key): # has attribute
+            setattr(job, key, value) #set attribute 
+     
     job.status = status
     job.updated_at = datetime.now(timezone.utc)
     db.add(job)
@@ -50,17 +51,17 @@ def process_job_with_multi_env(job_id: str, model: str) -> str:
     job = db.get(OCRJob, job_id)
     
     if not job:
-        _log.error(f"⚠️  Job {job_id} not found")
+        _log.error(f"Job {job_id} not found")
         db.close()
         return f"Job {job_id} not found"
     
     try:
-        _log.info(f"🚀 Processing Job {job_id} with Model: {model.upper()}")
+        _log.info(f"Processing Job {job_id} with Model: {model.upper()}")
         
         # Update status to RUNNING
         update_job_status(db, job, JobStatus.RUNNING)
         
-        # Setup output directory
+        # Setup output directory + name + job id
         output_dir = os.path.join(OUTPUT_PATH, job_id)
         os.makedirs(output_dir, exist_ok=True)
         
@@ -68,7 +69,7 @@ def process_job_with_multi_env(job_id: str, model: str) -> str:
         executor = get_multi_env_executor()
         
         # Execute trong conda environment tương ứng
-        _log.info(f"📦 Executing {model} in conda environment...")
+        _log.info(f"Executing {model} in conda environment...")
         result = executor.execute_in_conda(
             engine_name=model,
             input_path=job.input_path,
@@ -84,12 +85,12 @@ def process_job_with_multi_env(job_id: str, model: str) -> str:
         blocks = result.get("blocks", [])
         total_pages = result.get("total_pages", 0)
         
-        _log.info(f"✅ {model.upper()} completed. Blocks: {len(blocks)}, Pages: {total_pages}")
+        _log.info(f"{model.upper()} completed. Blocks: {len(blocks)}, Pages: {total_pages}")
         
         # Save results to MinIO (tương tự như ocr_service.py)
         from app.utils.postprocess_md import upload_to_minio
         
-        _log.info(f"🚀 Uploading results to MinIO...")
+        _log.info(f" Uploading results to MinIO...")
         upload_to_minio(output_dir, job_id)
         
         # Generate MinIO URLs
@@ -107,18 +108,14 @@ def process_job_with_multi_env(job_id: str, model: str) -> str:
             minio_json_url=minio_urls['json']
         )
         
-        # Send notification (optional)
-        try:
-            from app.services.publisher import send_finished_notification
-            send_finished_notification(job_id)
-        except Exception as e:
-            _log.warning(f"⚠️  Failed to send notification: {e}")
+        # NOTE: Notification sẽ được gửi bởi tasks.py (process_ocr_from_minio_task)
+        # Không cần gửi ở đây để tránh duplicate message
         
-        _log.info(f"✅ Job {job_id} completed successfully")
+        _log.info(f"Job {job_id} completed successfully")
         return f"Job {job_id} completed with {model}"
         
     except Exception as e:
-        _log.error(f"❌ Error processing Job {job_id}: {e}")
+        _log.error(f"Error processing Job {job_id}: {e}")
         import traceback
         traceback.print_exc()
         
@@ -134,6 +131,6 @@ def process_job_with_multi_env(job_id: str, model: str) -> str:
         # Cleanup input file
         if os.path.exists(job.input_path):
             os.remove(job.input_path)
-            _log.info(f"🗑️  Cleaned up input file: {job.input_path}")
+            _log.info(f"Cleaned up input file: {job.input_path}")
         
         db.close()

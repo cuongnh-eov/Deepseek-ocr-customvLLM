@@ -135,12 +135,16 @@ def draw_bounding_boxes(image, refs, jdx, out_path):
     """
     Hàm thực hiện Crop ảnh dựa trên hệ số 999 (Chuẩn DeepSeek).
     Đã sửa lỗi diện tích bằng 0 gây crash.
+    
+    Args:
+        out_path: Đường dẫn folder để lưu images (đã là images folder, không tạo thêm subfolder)
     """
     image_width, image_height = image.size
     img_idx = 0
     print(f"DEBUG: Processing Page {jdx} with image size: {image_width}x{image_height}")
     
-    img_save_dir = os.path.join(out_path, "images")
+    # out_path đã là folder images, không cần tạo thêm subfolder
+    img_save_dir = out_path
     os.makedirs(img_save_dir, exist_ok=True)
 
     for ref in refs:
@@ -245,9 +249,26 @@ def process_image_with_refs(image, matches_ref, page_idx, out_path):
 from  app.config import MINIO_ACCESS_KEY, MINIO_BUCKET_NAME, MINIO_ENDPOINT, MINIO_SECRET_KEY
 import boto3
 from botocore.client import Config
+
+# Files to skip when uploading to MinIO
+SKIP_FILES = {
+    'result.json',
+    'result.md',
+}
+# Patterns to skip (files ending with these)
+SKIP_PATTERNS = ('_result.json', '_raw.md')
+
+
 def upload_to_minio(local_directory, job_id):
     """
-    Tự động quét và đẩy tất cả: .md, .json và folder images lên MinIO
+    Tự động quét và đẩy .md, .json và folder images lên MinIO
+    
+    Skip các file không cần thiết:
+    - result.json, result.md (duplicate)
+    - *_result.json, *_raw.md (intermediate files)
+    
+    Fix cấu trúc images:
+    - images/images/xxx.jpg → images/xxx.jpg
     """
     s3 = boto3.client(
         's3',
@@ -264,18 +285,35 @@ def upload_to_minio(local_directory, job_id):
     except:
         s3.create_bucket(Bucket=MINIO_BUCKET_NAME)
 
+    uploaded_count = 0
+    skipped_count = 0
+    
     # Quét toàn bộ thư mục (bao gồm folder con 'images')
     for root, dirs, files in os.walk(local_directory):
         for filename in files:
+            # Skip các file không cần thiết
+            if filename in SKIP_FILES:
+                skipped_count += 1
+                continue
+            if filename.endswith(SKIP_PATTERNS):
+                skipped_count += 1
+                continue
+                
             local_path = os.path.join(root, filename)
             
             # Giữ nguyên cấu trúc thư mục trên MinIO
             relative_path = os.path.relpath(local_path, local_directory)
+            
+            # Fix images/images → images
+            if relative_path.startswith('images/images/'):
+                relative_path = relative_path.replace('images/images/', 'images/', 1)
+            
             minio_path = f"{job_id}/{relative_path}"
             
             s3.upload_file(local_path, MINIO_BUCKET_NAME, minio_path)
+            uploaded_count += 1
     
-    print(f"--- Đã đẩy toàn bộ dữ liệu Job {job_id} lên MinIO thành công ---")
+    print(f"✅ Đã upload {uploaded_count} files (skipped {skipped_count}) lên MinIO: {job_id}/")
 
 
     

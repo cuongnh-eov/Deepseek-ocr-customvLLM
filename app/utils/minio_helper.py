@@ -1,11 +1,9 @@
 """
-MinIO Helper Functions - Xử lý download file từ MinIO
+MinIO Helper Functions - Xử lý download/upload file từ MinIO
 
-Hỗ trợ:
-1. Download file từ MinIO
-2. List files in bucket
-3. Check file exists
-4. Upload file to MinIO
+Buckets:
+- document-uploads: File input (PDF từ upload service)
+- ocr-results: File output (kết quả OCR)
 """
 
 import os
@@ -16,15 +14,22 @@ from minio import Minio
 from app.config import (
     MINIO_ENDPOINT, 
     MINIO_ACCESS_KEY, 
-    MINIO_SECRET_KEY, 
-    MINIO_BUCKET_NAME
+    MINIO_SECRET_KEY,
+    MINIO_INPUT_BUCKET,
+    MINIO_OUTPUT_BUCKET,
 )
 
 _log = logging.getLogger(__name__)
 
 
 class MinIOHelper:
-    """Helper class cho MinIO operations"""
+    """
+    Helper class cho MinIO operations
+    
+    Buckets:
+    - input_bucket: document-uploads (file PDF đầu vào)
+    - output_bucket: ocr-results (kết quả OCR)
+    """
     
     def __init__(self):
         """Initialize MinIO client"""
@@ -35,32 +40,44 @@ class MinIOHelper:
             secret_key=MINIO_SECRET_KEY,
             secure=False
         )
-        self.bucket = MINIO_BUCKET_NAME
+        # 2 buckets
+        self.input_bucket = MINIO_INPUT_BUCKET    # document-uploads
+        self.output_bucket = MINIO_OUTPUT_BUCKET  # ocr-results
+        
+        # Ensure buckets exist
+        self._ensure_buckets()
     
-    def download_file(self, object_name: str, local_path: str) -> bool:
+    def _ensure_buckets(self):
+        """Tạo buckets nếu chưa tồn tại"""
+        for bucket in [self.input_bucket, self.output_bucket]:
+            try:
+                if not self.client.bucket_exists(bucket):
+                    self.client.make_bucket(bucket)
+                    _log.info(f"✅ Created bucket: {bucket}")
+            except Exception as e:
+                _log.warning(f"⚠️ Could not check/create bucket {bucket}: {e}")
+    
+    def download_input(self, object_name: str, local_path: str) -> bool:
         """
-        Download file từ MinIO
+        Download file từ INPUT bucket (document-uploads)
         
         Args:
             object_name: Path trong MinIO (e.g. "job_id/document.pdf")
-            local_path: Đường dẫn local để lưu file (e.g. "./uploads/temp.pdf")
+            local_path: Đường dẫn local để lưu file
             
         Returns:
-            True nếu thành công, False nếu lỗi
+            True nếu thành công
             
         Example:
-            >>> helper = MinIOHelper()
-            >>> helper.download_file("job_123/input.pdf", "./uploads/input.pdf")
-            True
+            >>> helper.download_input("job_123/report.pdf", "./uploads/job_123_report.pdf")
         """
         try:
-            # Tạo thư mục nếu chưa tồn tại
             os.makedirs(os.path.dirname(local_path), exist_ok=True)
             
-            _log.info(f"📥 Downloading from MinIO: {object_name} → {local_path}")
+            _log.info(f"📥 Downloading from {self.input_bucket}: {object_name} → {local_path}")
             
             self.client.fget_object(
-                self.bucket,
+                self.input_bucket,
                 object_name,
                 local_path
             )
@@ -72,78 +89,134 @@ class MinIOHelper:
             _log.error(f"❌ Failed to download {object_name}: {e}")
             return False
     
-    def file_exists(self, object_name: str) -> bool:
+    def upload_result(self, local_path: str, object_name: str) -> str:
         """
-        Kiểm tra file tồn tại trên MinIO
-        
-        Args:
-            object_name: Path trong MinIO
-            
-        Returns:
-            True nếu tồn tại, False nếu không
-        """
-        try:
-            self.client.stat_object(self.bucket, object_name)
-            return True
-        except Exception as e:
-            _log.debug(f"File not found: {object_name}")
-            return False
-    
-    def list_files(self, prefix: str = "") -> List[str]:
-        """
-        List files in MinIO bucket với prefix
-        
-        Args:
-            prefix: Tiền tố (e.g. "job_123/")
-            
-        Returns:
-            List tên file
-            
-        Example:
-            >>> helper.list_files("job_123/")
-            ['job_123/input.pdf', 'job_123/output.json', ...]
-        """
-        try:
-            files = []
-            objects = self.client.list_objects(self.bucket, prefix=prefix, recursive=True)
-            for obj in objects:
-                files.append(obj.object_name)
-            return files
-        except Exception as e:
-            _log.error(f"❌ Failed to list files: {e}")
-            return []
-    
-    def upload_file(self, local_path: str, object_name: str) -> bool:
-        """
-        Upload file lên MinIO
+        Upload kết quả lên OUTPUT bucket (ocr-results)
         
         Args:
             local_path: Đường dẫn file local
-            object_name: Path trong MinIO để lưu
+            object_name: Path trong MinIO (e.g. "job_id/result.md")
             
         Returns:
-            True nếu thành công
+            MinIO URI nếu thành công, None nếu lỗi
+            
+        Example:
+            >>> uri = helper.upload_result("./outputs/job_123/result.md", "job_123/result.md")
+            >>> print(uri)  # "minio://ocr-results/job_123/result.md"
         """
         try:
             if not os.path.exists(local_path):
                 _log.error(f"File not found: {local_path}")
-                return False
+                return None
             
-            file_size = os.path.getsize(local_path)
-            _log.info(f"📤 Uploading to MinIO: {local_path} → {object_name}")
+            _log.info(f"📤 Uploading to {self.output_bucket}: {local_path} → {object_name}")
             
             self.client.fput_object(
-                self.bucket,
+                self.output_bucket,
                 object_name,
                 local_path
             )
             
-            _log.info(f"✅ Uploaded successfully: {object_name}")
-            return True
+            minio_uri = f"minio://{self.output_bucket}/{object_name}"
+            _log.info(f"✅ Uploaded successfully: {minio_uri}")
+            return minio_uri
             
         except Exception as e:
             _log.error(f"❌ Failed to upload: {e}")
+            return None
+    
+    def upload_job_results(self, job_id: str, output_dir: str) -> dict:
+        """
+        Upload tất cả kết quả của một job lên MinIO
+        
+        Args:
+            job_id: ID của job
+            output_dir: Thư mục chứa kết quả local (e.g. "./outputs/job_123/")
+            
+        Returns:
+            Dict với URLs của các file đã upload:
+            {
+                "markdown_url": "minio://ocr-results/job_id/result.md",
+                "json_url": "minio://ocr-results/job_id/result.json"
+            }
+        """
+        result_urls = {}
+        
+        # Tìm các file kết quả
+        md_files = list(Path(output_dir).glob("*.md"))
+        json_files = list(Path(output_dir).glob("*.json"))
+        
+        # Upload markdown
+        if md_files:
+            md_file = md_files[0]
+            object_name = f"{job_id}/result.md"
+            uri = self.upload_result(str(md_file), object_name)
+            if uri:
+                result_urls["markdown_url"] = uri
+        
+        # Upload JSON
+        if json_files:
+            json_file = json_files[0]
+            object_name = f"{job_id}/result.json"
+            uri = self.upload_result(str(json_file), object_name)
+            if uri:
+                result_urls["json_url"] = uri
+        
+        return result_urls
+    
+    def get_result_url(self, job_id: str, file_type: str = "md") -> Optional[str]:
+        """
+        Get presigned URL để download kết quả
+        
+        Args:
+            job_id: ID của job
+            file_type: "md" hoặc "json"
+            
+        Returns:
+            Presigned URL (valid 1 hour)
+        """
+        try:
+            from datetime import timedelta
+            
+            object_name = f"{job_id}/result.{file_type}"
+            
+            url = self.client.presigned_get_object(
+                self.output_bucket,
+                object_name,
+                expires=timedelta(hours=1)
+            )
+            return url
+            
+        except Exception as e:
+            _log.error(f"❌ Failed to get presigned URL: {e}")
+            return None
+    
+    def file_exists_input(self, object_name: str) -> bool:
+        """Kiểm tra file tồn tại trong input bucket"""
+        try:
+            self.client.stat_object(self.input_bucket, object_name)
+            return True
+        except:
             return False
+    
+    def file_exists_output(self, object_name: str) -> bool:
+        """Kiểm tra file tồn tại trong output bucket"""
+        try:
+            self.client.stat_object(self.output_bucket, object_name)
+            return True
+        except:
+            return False
+    
+    # === LEGACY METHODS (để tương thích code cũ) ===
+    
+    def download_file(self, object_name: str, local_path: str) -> bool:
+        """Legacy: Download từ input bucket"""
+        return self.download_input(object_name, local_path)
+    
+    def upload_file(self, local_path: str, object_name: str) -> bool:
+        """Legacy: Upload lên output bucket"""
+        uri = self.upload_result(local_path, object_name)
+        return uri is not None
 
 
 # Singleton instance

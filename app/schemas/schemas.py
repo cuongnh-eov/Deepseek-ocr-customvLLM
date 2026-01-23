@@ -9,25 +9,29 @@ class OCRResponse(BaseModel):
     message: Optional[str] = None
 
     class Config:
-        from_attributes = True
+        from_attributes = True # cho phép nhận dữ liệu từ ORM objects
 
 # --- 2. Định nghĩa các Block nội dung (Dùng cho kết quả chi tiết) ---
 class BlockBase(BaseModel):
     type: str
 
+#heading với level và text
 class HeadingBlock(BlockBase):
     type: str = "heading"
     level: int
     text: str
 
+#đoạn văn
 class ParagraphBlock(BlockBase):
     type: str = "paragraph"
     text: str
 
+#bảng biểu
 class TableBlock(BlockBase):
     type: str = "table"
     table_id: str
     rows: List[List[str]]
+    
 #
 # --- 3. Định nghĩa Trang, Metadata và Body ---
 class ContentPage(BaseModel):
@@ -70,5 +74,38 @@ class DocumentResponseSchema(BaseModel):
                     },
                     "content": []
                 }
+            }
+        }
+
+
+# --- 5. Schema cho MinIO Document Message từ RabbitMQ ---
+class MinIODocumentMessage(BaseModel):
+    """
+    Message nhận từ RabbitMQ khi user upload file vào MinIO
+    
+    Payload từ upload service:
+    {
+        "document_id": "uuid-cua-document",
+        "filename": "ten-file-goc.pdf",
+        "minio_object_name": "uuid-cua-document/ten-file-goc.pdf",
+        "minio_uri": "minio://document-uploads/uuid-cua-document/ten-file-goc.pdf",
+        "status": "uploaded"
+    }
+    """
+    document_id: str  # UUID của document, sẽ dùng làm job_id
+    filename: str     # Tên file gốc (e.g., "report.pdf")
+    minio_object_name: str  # Path trong MinIO bucket (e.g., "uuid/report.pdf")
+    minio_uri: str    # Full URI (e.g., "minio://document-uploads/uuid/report.pdf")
+    status: str       # Status từ upload service (e.g., "uploaded")
+    
+    class Config:
+        from_attributes = True
+        json_schema_extra = {
+            "example": {
+                "document_id": "a1b2c3d4-e5f6-7890-abcd-ef1234567890",
+                "filename": "sample.pdf",
+                "minio_object_name": "a1b2c3d4-e5f6-7890-abcd-ef1234567890/sample.pdf",
+                "minio_uri": "minio://document-uploads/a1b2c3d4-e5f6-7890-abcd-ef1234567890/sample.pdf",
+                "status": "uploaded"
             }
         }

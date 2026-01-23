@@ -1,5 +1,5 @@
 from celery import Celery
-from app.config import RABBIT_URL, REDIS_URL
+from app.config import RABBIT_URL, REDIS_URL, QUEUE_UPLOADS
 
 #
 celery_app = Celery(
@@ -18,14 +18,26 @@ celery_app.conf.update(
     timezone='Asia/Ho_Chi_Minh',
     enable_utc=True,
 
-    # --- CHỐNG LỖI MẤT KẾT NỐI (OSError: Server unexpectedly closed connection) ---
-    broker_heartbeat=0,                   # Tắt heartbeat để không bị ngắt khi GPU đang bận
-    broker_connection_timeout=60,         # Tăng thời gian chờ kết nối
-    event_queue_expires=60,               # Thời gian hết hạn của event queue
-    worker_prefetch_multiplier=1,         # Mỗi worker chỉ nhận 1 task mỗi lần
+    # --- CHỐNG LỖI MẤT KẾT NỐI ---
+    broker_heartbeat=0,
+    broker_connection_timeout=60,
+    event_queue_expires=60,
+    worker_prefetch_multiplier=1,
     
-    # --- ĐỊNH NGHĨA QUEUE ---
-    task_default_queue='celery',          # Đảm bảo trùng khớp với routing_key trong log lỗi của bạn
+    # --- QUEUE SETTINGS ---
+    # Tất cả Celery tasks đều dùng queue 'celery' mặc định
+    # Queue 'queue_uploads' chỉ dùng cho external service gửi message (xử lý bởi queue_consumer.py)
+    task_default_queue='celery',
+    task_default_exchange='celery',
+    task_default_routing_key='celery',
+    
+    # Task routing - tất cả tasks đều vào queue celery
+    task_routes={
+        'tasks.consume_minio_document_message': {'queue': 'celery'},
+        'tasks.process_ocr_from_minio': {'queue': 'celery'},
+        'tasks.process_ocr_document': {'queue': 'celery'},
+        'tasks.process_ocr_with_model': {'queue': 'celery'},
+    },
     
     # --- CẤU HÌNH CẢNH BÁO ---
     worker_cancel_long_running_tasks_on_connection_loss=True,

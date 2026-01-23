@@ -16,10 +16,10 @@ _log = logging.getLogger(__name__)
 
 class MultiEnvExecutor:
     """
-    Executor để chạy các OCR engines trong các conda environments riêng biệt
+    Executor to run OCR engines in differents
     
     Conda Environments:
-    - vllm        -> DeepSeek OCR (vLLM + GPU)
+    - Vllm        -> DeepSeek OCR (vLLM + GPU)
     - vllm_doc    -> Docling OCR (vLLM + GPU) 
     - mineru      -> MinerU (CLI-based)
     """
@@ -98,6 +98,7 @@ class MultiEnvExecutor:
                 "mineru": "mineru.py",
                 "docling": "docling_worker.py",  # Tên khác để tránh conflict
             }
+            #define worker Scripts path
             worker_filename = worker_name_map.get(engine_name.lower(), f"{engine_name}.py")
             worker_script = self.workers_dir / worker_filename
             
@@ -113,8 +114,8 @@ conda activate {conda_env} && \
 python {worker_script} {config_path}
 """
             
-            _log.info(f"📦 Running command in {conda_env}...")
-            _log.debug(f"Command: {cmd}")
+            _log.info(f"Running command in {conda_env}...")
+            _log.debug(f"COMMAND: {cmd}")
             
             # Execute
             result = subprocess.run(
@@ -128,16 +129,16 @@ python {worker_script} {config_path}
             
             if result.returncode != 0:
                 error_msg = result.stderr or result.stdout
-                _log.error(f"❌ Execution failed in {conda_env}: {error_msg}")
+                _log.error(f"Execution failed in {conda_env}: {error_msg}")
                 raise RuntimeError(f"Engine {engine_name} failed: {error_msg}")
             
             # Parse output
-            output_json = Path(output_dir) / f"{job_id}_result.json"
+            output_json = Path(output_dir) / f"{job_id}_parameter.json"
             if output_json.exists():
                 with open(output_json, 'r', encoding='utf-8') as f:
                     return json.load(f)
             else:
-                _log.warning(f"⚠️  Result file not found: {output_json}")
+                _log.warning(f"RESULT FILE NOT FOUND: {output_json}")
                 return {"status": "completed", "message": result.stdout}
         
         finally:

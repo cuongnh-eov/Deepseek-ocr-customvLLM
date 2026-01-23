@@ -42,10 +42,18 @@ UPLOAD_PATH = os.getenv('UPLOAD_PATH', os.path.join(BASE_DIR, 'uploads'))
 # MINIO SETTINGS
 # ═══════════════════════════════════════════════════════════════════
 # Đọc từ biến môi trường
-MINIO_ENDPOINT = os.getenv('MINIO_ENDPOINT', '')
+MINIO_ENDPOINT = os.getenv('MINIO_ENDPOINT', 'localhost:9000')
 MINIO_ACCESS_KEY = os.getenv('MINIO_ACCESS_KEY', '')
 MINIO_SECRET_KEY = os.getenv('MINIO_SECRET_KEY', '')
-MINIO_BUCKET_NAME = os.getenv('MINIO_BUCKET_NAME', '')
+
+# Bucket cho file input (PDF từ upload service)
+MINIO_INPUT_BUCKET = os.getenv('MINIO_INPUT_BUCKET', 'document-uploads')
+
+# Bucket cho file output (kết quả OCR)
+MINIO_OUTPUT_BUCKET = os.getenv('MINIO_OUTPUT_BUCKET', 'ocr-results')
+
+# Legacy - để tương thích code cũ (alias cho OUTPUT bucket)
+MINIO_BUCKET_NAME = MINIO_OUTPUT_BUCKET
 
 # ═══════════════════════════════════════════════════════════════════
 # DATABASE & MESSAGE QUEUE
@@ -56,13 +64,16 @@ DATABASE_URL = os.getenv('DATABASE_URL', '')
 raw_rabbit = os.getenv('RABBIT_URL', '')
 RABBIT_URL = (raw_rabbit.strip().rstrip('/') + '/') if raw_rabbit else ''
 
+# RabbitMQ Queue Names
+QUEUE_UPLOADS = os.getenv('RABBIT_QUEUE_UPLOADS', 'queue_uploads')   # Queue nhận message upload
+QUEUE_FINISHED = os.getenv('RABBIT_QUEUE_FINISHED', 'queue_finished') # Queue gửi kết quả sau xử lý
+
 # Redis
 REDIS_URL = os.getenv('REDIS_URL', '')
 
 # ═══════════════════════════════════════════════════════════════════
 # OTHER SETTINGS
 # ═══════════════════════════════════════════════════════════════════
-QUEUE_NAME = os.getenv('QUEUE_NAME', 'ocr_jobs')
 MAX_UPLOAD_MB = int(os.getenv('MAX_UPLOAD_MB', '200'))
 PROMPT = '<image>\n<|grounding|>Convert the document to markdown.'
 _IMAGE_TOKEN = "<image>"
