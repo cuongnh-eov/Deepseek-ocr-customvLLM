@@ -107,7 +107,7 @@ def process_job_with_multi_env(job_id: str, model: str) -> str:
             result_path=minio_urls['markdown'],
             minio_json_url=minio_urls['json']
         )
-        
+     #   
         # NOTE: Notification sẽ được gửi bởi tasks.py (process_ocr_from_minio_task)
         # Không cần gửi ở đây để tránh duplicate message
         
