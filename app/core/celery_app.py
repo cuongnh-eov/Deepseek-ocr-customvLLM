@@ -17,7 +17,7 @@ celery_app.conf.update(
     result_serializer='json',
     timezone='Asia/Ho_Chi_Minh',
     enable_utc=True,
-
+#
     # --- CHỐNG LỖI MẤT KẾT NỐI ---
     broker_heartbeat=0,
     broker_connection_timeout=60,
