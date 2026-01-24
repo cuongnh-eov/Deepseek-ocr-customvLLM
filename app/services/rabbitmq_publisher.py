@@ -26,7 +26,7 @@ class RabbitMQPublisher:
         # Set timeout cao hơn để tránh connection lost
         params.heartbeat = 0  # Disable heartbeat để tránh timeout
         params.blocked_connection_timeout = 300
-        
+        #
         connection = pika.BlockingConnection(params)
         channel = connection.channel()
         
