@@ -18,7 +18,7 @@ export DATABASE_URL="postgresql+psycopg2://ocr_cuong:ocr_cuong@localhost:5432/oc
 export RABBIT_URL="amqp://guest:guest@localhost:5672/"
 export REDIS_URL="redis://:infini_rag_flow@localhost:6379/0"
 export MINIO_ENDPOINT="localhost:9000"
-
+#
 echo "═════════════════════════════════════════════════════════════"
 echo "🚀 Starting RabbitMQ Queue Consumer"
 echo "═════════════════════════════════════════════════════════════"
