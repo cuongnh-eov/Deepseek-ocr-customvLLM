@@ -34,3 +34,4 @@ celery -A app.core.celery_app worker \
     -Q celery \
     --loglevel=info \
     --concurrency=1
+#
