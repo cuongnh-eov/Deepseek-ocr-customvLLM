@@ -75,7 +75,7 @@ def create_ocr_job_from_minio_message(message: Dict[str, Any]) -> str:
         
         db.close()
         return job_id
-        
+ #       
     except ValueError as e:
         _log.error(f"❌ Invalid MinIO message format: {e}")
         raise
