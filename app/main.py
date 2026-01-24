@@ -17,7 +17,7 @@ os.makedirs(OUTPUT_PATH, exist_ok=True)
 # 1. Khởi tạo Database (Tự động tạo bảng nếu chưa có)
 # Lưu ý: Trong môi trường production lớn, sếp có thể yêu cầu dùng Alembic để migration
 Base.metadata.create_all(bind=engine)
-
+#
 # 2. Khởi tạo ứng dụng FastAPI
 app = FastAPI(
     title="EOV OCR Professional Service",
