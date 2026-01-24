@@ -12,7 +12,7 @@ cd /home/cuongnh/cuong/ocr_services
 # Activate conda
 source $(conda info --base)/etc/profile.d/conda.sh
 conda activate Vllm
-
+#
 # Set PYTHONPATH
 export PYTHONPATH=/home/cuongnh/cuong/ocr_services:$PYTHONPATH
 
