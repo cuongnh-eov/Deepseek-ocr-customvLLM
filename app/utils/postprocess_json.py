@@ -165,4 +165,4 @@ def process_ocr_to_blocks(markdown_text: str, page_idx: int = 0) -> List[Dict[st
             
     finalize_markdown_table()
     finalize_paragraph()
-    return blocks
+    return blocks#
