@@ -14,7 +14,7 @@ class OCRResponse(BaseModel):
 # --- 2. Định nghĩa các Block nội dung (Dùng cho kết quả chi tiết) ---
 class BlockBase(BaseModel):
     type: str
-
+#
 #heading với level và text
 class HeadingBlock(BlockBase):
     type: str = "heading"
