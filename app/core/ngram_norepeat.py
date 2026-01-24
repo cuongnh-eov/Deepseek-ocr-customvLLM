@@ -18,7 +18,7 @@ class NoRepeatNGramLogitsProcessor(LogitsProcessor):
     def __call__(self, input_ids: List[int], scores: torch.FloatTensor) -> torch.FloatTensor:  
         if len(input_ids) < self.ngram_size:  
             return scores  
-          
+          #
         current_prefix = tuple(input_ids[-(self.ngram_size - 1):])  
           
         search_start = max(0, len(input_ids) - self.window_size)  

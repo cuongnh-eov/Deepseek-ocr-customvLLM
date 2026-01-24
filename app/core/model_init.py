@@ -31,7 +31,7 @@ def init_llm():
             max_num_seqs=MAX_CONCURRENCY,
             tensor_parallel_size=1,
             gpu_memory_utilization=0.9,
-            disable_mm_preprocessor_cache=True
+            disable_mm_preprocessor_cache=True#
         )
         return llm
     except Exception as e:

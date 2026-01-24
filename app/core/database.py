@@ -10,7 +10,7 @@ engine = create_engine(
     max_overflow=20,         # Số lượng kết nối vượt mức cho phép
     pool_recycle=3600        # Reset kết nối sau 1 giờ để tránh bị DB ngắt
 )
-
+#
 SessionLocal = scoped_session(sessionmaker(autocommit=False, autoflush=False, bind=engine))
 
 Base = declarative_base()

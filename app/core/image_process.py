@@ -59,7 +59,7 @@ def crop_flexible_pixels(pil_image):
     except Exception as e:      
         print(f"Lỗi khi crop ảnh: {e}")  
         return pil_image
-
+#
 def detect_and_correct_skew(pil_image):  
     """  
     Phát hiện và sửa ảnh bị nghiêng bằng Tesseract OSD  
