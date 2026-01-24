@@ -19,7 +19,7 @@ from vllm.model_executor.models.registry import ModelRegistry
 from vllm import LLM, SamplingParams
 from app.core.ngram_norepeat import NoRepeatNGramLogitsProcessor
 from app.core.image_process import DeepseekOCRProcessor
-from app.core.image_process import detect_and_correct_skew, crop_flexible_pixels
+from app.core.image_process import detect_and_correct_skew, crop_flexible_pixels#
 
 
 
