@@ -245,7 +245,7 @@ def process_ocr_from_minio_task(self, job_id: str, minio_object_name: str):
         # Bước 5: Gửi message SUCCESS vào queue_finished
         from app.services.rabbitmq_publisher import publish_job_finished
         publish_job_finished(job_id, "success", result_urls=result_urls)
-        
+        #
         # Bước 6: Cleanup - Xóa file tạm để giải phóng disk
         try:
             if os.path.exists(local_path):
