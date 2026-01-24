@@ -65,7 +65,7 @@ class QueueUploadConsumer:
             # Handle 2 formats:
             # 1. Raw JSON từ Upload Service: {"document_id": "...", ...}
             # 2. Celery task format: [[{"document_id": "..."}], {}, {"callbacks": null, ...}]
-            
+       #     
             actual_message = None
             
             if isinstance(message, dict) and 'document_id' in message:
