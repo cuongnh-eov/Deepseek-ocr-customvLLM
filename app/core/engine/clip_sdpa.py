@@ -20,7 +20,7 @@ from flash_attn import flash_attn_qkvpacked_func, flash_attn_func
 # from megatron.model.enums import AttnMaskType, AttnType
 # from megatron.model.fused_softmax import FusedScaleMaskSoftmax
 # from megatron.model.utils import attention_mask_func
-
+#
 # from megatron.model.module import MegatronModule
 
 # try:

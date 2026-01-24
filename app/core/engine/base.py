@@ -7,7 +7,7 @@ class BaseOCRParser(ABC):
     Base class cho tất cả OCR engines (Deepseek, Docling, MinerU, v.v).
     Mỗi engine phải chuẩn hóa output thành định dạng block chung.
     """
-
+#
     @abstractmethod
     def check_installation(self) -> bool:
         """Kiểm tra xem tool (model/CLI) đã được cài đặt chưa"""
