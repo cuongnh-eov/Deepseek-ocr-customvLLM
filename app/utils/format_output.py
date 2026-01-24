@@ -12,7 +12,7 @@ def format_output_with_metadata(
     source_filename: str,
     total_pages: int = 0
 ) -> Dict[str, Any]:
-    """
+    """#
     Format blocks thành JSON schema với metadata (giống Deepseek)
     
     Args:
