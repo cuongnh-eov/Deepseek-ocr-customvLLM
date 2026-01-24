@@ -67,7 +67,7 @@ RABBIT_URL = (raw_rabbit.strip().rstrip('/') + '/') if raw_rabbit else ''
 # RabbitMQ Queue Names
 QUEUE_UPLOADS = os.getenv('RABBIT_QUEUE_UPLOADS', 'queue_uploads')   # Queue nhận message upload
 QUEUE_FINISHED = os.getenv('RABBIT_QUEUE_FINISHED', 'queue_finished') # Queue gửi kết quả sau xử lý
-
+#
 # Redis
 REDIS_URL = os.getenv('REDIS_URL', '')
 
