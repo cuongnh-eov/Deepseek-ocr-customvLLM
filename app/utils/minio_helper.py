@@ -207,6 +207,58 @@ class MinIOHelper:
         except:
             return False
     
+    def delete_job_objects(self, job_id: str) -> dict:
+        """
+        Xóa tất cả objects của một job trên MinIO (cả input và output buckets)
+        
+        Args:
+            job_id: ID của job
+            
+        Returns:
+            Dict với kết quả xóa:
+            {
+                "input_deleted": 2,
+                "output_deleted": 5,
+                "errors": []
+            }
+        """
+        from minio.deleteobjects import DeleteObject
+        
+        result = {
+            "input_deleted": 0,
+            "output_deleted": 0,
+            "errors": []
+        }
+        
+        # Xóa từ input bucket
+        try:
+            prefix = f"{job_id}/"
+            objects = list(self.client.list_objects(self.input_bucket, prefix=prefix, recursive=True))
+            if objects:
+                delete_list = [DeleteObject(obj.object_name) for obj in objects]
+                errors = list(self.client.remove_objects(self.input_bucket, delete_list))
+                result["input_deleted"] = len(delete_list) - len(errors)
+                for err in errors:
+                    result["errors"].append(f"input/{err.object_name}: {err}")
+        except Exception as e:
+            result["errors"].append(f"input bucket error: {e}")
+        
+        # Xóa từ output bucket
+        try:
+            prefix = f"{job_id}/"
+            objects = list(self.client.list_objects(self.output_bucket, prefix=prefix, recursive=True))
+            if objects:
+                delete_list = [DeleteObject(obj.object_name) for obj in objects]
+                errors = list(self.client.remove_objects(self.output_bucket, delete_list))
+                result["output_deleted"] = len(delete_list) - len(errors)
+                for err in errors:
+                    result["errors"].append(f"output/{err.object_name}: {err}")
+        except Exception as e:
+            result["errors"].append(f"output bucket error: {e}")
+        
+        _log.info(f"🗑️ Deleted job {job_id}: input={result['input_deleted']}, output={result['output_deleted']}")
+        return result
+    
     # === LEGACY METHODS (để tương thích code cũ) ===
     
     def download_file(self, object_name: str, local_path: str) -> bool:

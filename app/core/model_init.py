@@ -18,7 +18,7 @@ def init_llm():
     """Initialize vLLM engine"""
     
     try:
-        print(f"🚀 Đang khởi tạo vLLM với model: {MODEL_PATH}")  
+        print(f" Đang khởi tạo vLLM với model: {MODEL_PATH}")  
         llm = LLM(
             model=MODEL_PATH,
             hf_overrides={"architectures": ["DeepseekOCRForCausalLM"]},
@@ -35,9 +35,9 @@ def init_llm():
         )
         return llm
     except Exception as e:
-            print(f"🚨 CẢNH BÁO: Không thể khởi tạo vLLM (DeepSeek).")
-            print(f"🚨 Chi tiết lỗi: {e}")
-            print(f"🛡️ Worker sẽ chạy ở chế độ CHỈ DOCLING.")
+            print(f" CẢNH BÁO: Không thể khởi tạo vLLM (DeepSeek).")
+            print(f" Chi tiết lỗi: {e}")
+            print(f" Worker sẽ chạy ở chế độ CHỈ DOCLING.")
             return None
 def get_sampling_params():
     """Get sampling parameters"""
