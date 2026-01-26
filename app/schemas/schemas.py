@@ -1,15 +1,27 @@
 from pydantic import BaseModel, Field
 from typing import List, Dict, Any, Optional, Union
 from datetime import datetime
+from enum import Enum
+
+
+# --- 0. JobStatus Enum (phải khớp với models.documents.JobStatus) ---
+class JobStatus(str, Enum):
+    """Job status enum - dùng cho cả Schema và Model"""
+    PENDING = "PENDING"   # Chờ xử lý (gộp PENDING + QUEUED)
+    RUNNING = "RUNNING"   # Đang xử lý
+    SUCCESS = "SUCCESS"   # Xử lý thành công
+    FAILED = "FAILED"     # Xử lý thất bại
+    CANCELLED = "CANCELLED"  # Đã hủy (future use)
+
 
 # --- 1. Schema cho luồng Upload (Giai đoạn đầu) ---
 class OCRResponse(BaseModel):
     job_id: str
-    status: str
+    status: JobStatus  # Dùng enum thay vì str
     message: Optional[str] = None
 
     class Config:
-        from_attributes = True # cho phép nhận dữ liệu từ ORM objects
+        from_attributes = True  # cho phép nhận dữ liệu từ ORM objects
 
 # --- 2. Định nghĩa các Block nội dung (Dùng cho kết quả chi tiết) ---
 class BlockBase(BaseModel):
@@ -50,30 +62,27 @@ class DocumentBody(BaseModel):
 
 # --- 4. Schema Response Cuối cùng (Dùng cho endpoint lấy kết quả) ---
 class DocumentResponseSchema(BaseModel):
-    status: str = "success"
-    document: Optional[DocumentBody] = None
-    num_pages: int
-    processing_time: float
-    # Thêm trường này để mapping với DB nếu cần
-    job_id: str 
+    """Response khi lấy kết quả OCR - chỉ trả URL, không trả document trực tiếp"""
+    job_id: str
+    status: JobStatus  # Dùng enum
+    num_pages: Optional[int] = None
+    processing_time: Optional[float] = None
+    # URLs để download kết quả từ MinIO
+    markdown_url: Optional[str] = None
+    json_url: Optional[str] = None
+    error: Optional[str] = None
 
     class Config:
-        # auto map data with data database
         from_attributes = True
         json_schema_extra = {
             "example": {
-                "status": "success",
                 "job_id": "uuid-123-456",
-                "num_pages": 1,
+                "status": "SUCCESS",
+                "num_pages": 10,
                 "processing_time": 5.45,
-                "document": {
-                    "metadata": {
-                        "source_filename": "sample.pdf",
-                        "total_pages": 1,
-                        "processed_at": "2025-11-26T10:00:00Z"
-                    },
-                    "content": []
-                }
+                "markdown_url": "http://minio:9000/ocr-results/uuid-123-456/result.md?...",
+                "json_url": "http://minio:9000/ocr-results/uuid-123-456/result.json?...",
+                "error": None
             }
         }
 
