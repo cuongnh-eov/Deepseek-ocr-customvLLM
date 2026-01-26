@@ -10,11 +10,12 @@ from app.core.database import Base
 
 
 class JobStatus(enum.Enum):
-    PENDING = "PENDING" # Chờ xử lý
-    QUEUED = "QUEUED" # Đang xếp hàng
-    RUNNING = "RUNNING" # Đang xử lý
-    SUCCESS = "SUCCESS" # Xử lý thành công
-    FAILED = "FAILED" # Xử lý thất bại
+    """Job status enum - gộp PENDING + QUEUED"""
+    PENDING = "PENDING"     # Chờ xử lý (gộp cả pending và queued)
+    RUNNING = "RUNNING"     # Đang xử lý
+    SUCCESS = "SUCCESS"     # Xử lý thành công
+    FAILED = "FAILED"       # Xử lý thất bại
+    CANCELLED = "CANCELLED" # Đã hủy (future use)
 
 ##
 class OCRJob(Base):
