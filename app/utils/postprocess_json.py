@@ -1,5 +1,7 @@
 import re
+import os
 import json
+from datetime import datetime, timezone
 from typing import List, Dict, Any
 
 def parse_html_table(html_string: str) -> List[List[str]]:
@@ -23,26 +25,52 @@ def parse_html_table(html_string: str) -> List[List[str]]:
     return rows
 
 
-from typing import List, Dict, Any
-from app.utils.utils import apply_regex_heuristics, validate_financial_rows # Import từ utils
+def convert_html_table_to_markdown(html_string: str) -> str:
+    """Convert HTML table to markdown format"""
+    rows = parse_html_table(html_string)
+    if not rows:
+        return ""
+    
+    md_lines = []
+    # Header row
+    if rows:
+        md_lines.append("| " + " | ".join(rows[0]) + " |")
+        # Separator
+        md_lines.append("| " + " | ".join(["---"] * len(rows[0])) + " |")
+        # Data rows
+        for row in rows[1:]:
+            while len(row) < len(rows[0]):
+                row.append("")
+            md_lines.append("| " + " | ".join(row) + " |")
+    
+    return "\n".join(md_lines)
 
-def process_ocr_to_blocks(markdown_text: str, page_idx: int = 0) -> List[Dict[str, Any]]:
+
+from app.utils.utils import apply_regex_heuristics, validate_financial_rows
+
+def process_ocr_to_blocks(markdown_text: str, page_idx: int = 0, job_id: str = "") -> List[Dict[str, Any]]:
     """
-    Process OCR output theo format schema chuẩn từ b.py.
+    Parse markdown text thành blocks theo schema chuẩn MỚI.
+    
+    Args:
+        markdown_text: Markdown content to parse
+        page_idx: Current page index
+        job_id: Job ID để xây dựng full image path (ocr-results/{job_id}/images/...)
     
     Block types:
-    - {"type": "paragraph", "text": "..."}
-    - {"type": "heading", "level": N, "text": "..."}
-    - {"type": "image", "source": "..."}
-    - {"type": "table", "table_id": "tbl_XX", "rows": [[...]], "validation": "..."}
+    - {"type": "paragraph", "text": "...", "page_idx": N}
+    - {"type": "heading", "level": 1, "text": "...", "page_idx": N}
+    - {"type": "image", "img_path": "...", "caption": ["..."], "footnote": ["..."], "page_idx": N}
+    - {"type": "table", "table_body": "| A | B |...", "table_caption": ["..."], "table_footnote": ["..."], "page_idx": N}
     """
     blocks = []
     lines = markdown_text.strip().split('\n')
     
     in_markdown_table = False
     current_markdown_lines = []
-    table_id_counter = 1
     current_paragraph = ""
+    current_caption = []
+    current_footnote = []
     image_counter = 0
     
     def finalize_paragraph():
@@ -51,118 +79,187 @@ def process_ocr_to_blocks(markdown_text: str, page_idx: int = 0) -> List[Dict[st
             processed_text = apply_regex_heuristics(current_paragraph.strip())
             blocks.append({
                 "type": "paragraph",
-                "text": processed_text
+                "text": processed_text,
+                "page_idx": page_idx
             })
             current_paragraph = ""
             
     def finalize_markdown_table():
-        nonlocal in_markdown_table, current_markdown_lines, table_id_counter
+        nonlocal in_markdown_table, current_markdown_lines, current_caption, current_footnote
         if current_markdown_lines:
             try:
-                data_rows = [
-                    line.strip('|').split('|') 
-                    for line in current_markdown_lines 
-                    if not line.strip().startswith('|---|') and not re.match(r'^\|[-:| ]+\|$', line.strip())
-                ]
-                cleaned_rows = [[cell.strip() for cell in row] for row in data_rows]
+                # Giữ nguyên markdown table body
+                table_body = "\n".join(current_markdown_lines)
                 
-                if len(cleaned_rows) >= 1:
-                    val_result = validate_financial_rows(cleaned_rows)
-                    blocks.append({
-                        "type": "table",
-                        "table_id": f"tbl_{table_id_counter:02d}",
-                        "rows": cleaned_rows,
-                        "validation": val_result
-                    })
-                    table_id_counter += 1
+                blocks.append({
+                    "type": "table",
+                    "table_body": table_body,
+                    "table_caption": current_caption if current_caption else [],
+                    "table_footnote": current_footnote if current_footnote else [],
+                    "page_idx": page_idx
+                })
+                current_caption = []
+                current_footnote = []
             except Exception:
-                finalize_paragraph()
                 blocks.append({
                     "type": "paragraph",
-                    "text": "\n".join(current_markdown_lines)
+                    "text": "\n".join(current_markdown_lines),
+                    "page_idx": page_idx
                 })
         in_markdown_table = False
         current_markdown_lines = []
     
     for line in lines:
-        line = line.strip()
+        line_stripped = line.strip()
         
         # 1. Heading
-        heading_match = re.match(r'^(#+)\s*(.*)', line)
+        heading_match = re.match(r'^(#+)\s*(.*)', line_stripped)
         if heading_match:
             finalize_markdown_table()
             finalize_paragraph()
             blocks.append({
                 "type": "heading",
                 "level": len(heading_match.group(1)),
-                "text": heading_match.group(2).strip()
+                "text": heading_match.group(2).strip(),
+                "page_idx": page_idx
             })
             continue
             
-        # 2. HTML Table
-        if re.search(r'<table', line, re.IGNORECASE):
+        # 2. HTML Table - convert to markdown
+        if re.search(r'<table', line_stripped, re.IGNORECASE):
             finalize_markdown_table()
             finalize_paragraph()
             try:
-                table_rows = parse_html_table(line)
-                if table_rows:
-                    val_result = validate_financial_rows(table_rows)
+                table_body = convert_html_table_to_markdown(line_stripped)
+                if table_body:
                     blocks.append({
                         "type": "table",
-                        "table_id": f"tbl_{table_id_counter:02d}",
-                        "rows": table_rows,
-                        "validation": val_result
+                        "table_body": table_body,
+                        "table_caption": current_caption if current_caption else [],
+                        "table_footnote": current_footnote if current_footnote else [],
+                        "page_idx": page_idx
                     })
-                    table_id_counter += 1
+                    current_caption = []
+                    current_footnote = []
                 else:
-                    current_paragraph = line
+                    current_paragraph = line_stripped
                     finalize_paragraph()
             except Exception:
-                current_paragraph = line
+                current_paragraph = line_stripped
                 finalize_paragraph()
             continue
 
-        # 3. Markdown Table
-        if line.startswith('|'):
+        # 3. Markdown Table (starts with |)
+        if line_stripped.startswith('|'):
             if not in_markdown_table:
                 finalize_paragraph()
                 in_markdown_table = True
-            current_markdown_lines.append(line)
+            current_markdown_lines.append(line_stripped)
             continue
         
-        if in_markdown_table and not line:
+        # Empty line after markdown table
+        if in_markdown_table and not line_stripped:
             finalize_markdown_table()
             continue
             
-        # 4. Image
-        if not line:
+        # 4. Empty line
+        if not line_stripped:
             if current_paragraph:
                 finalize_paragraph()
             continue
             
-        image_match = re.match(r'^!\[.*?\]\((.*?)\)', line)
+        # 5. Image (![alt](path))
+        image_match = re.match(r'^!\[([^\]]*)\]\((.*?)\)', line_stripped)
         if image_match:
             finalize_markdown_table()
             finalize_paragraph()
-            img_path = image_match.group(1).strip()
+            img_path = image_match.group(2).strip()
             
-            # Reformat path to standard format
-            ext = img_path.split('.')[-1] if '.' in img_path else 'jpg'
-            reformatted_path = f"images/{page_idx}_{image_counter}.{ext}"
+            # Reformat path to standard format with job_id prefix
+            if not img_path.startswith('ocr-results/'):
+                ext = img_path.split('.')[-1] if '.' in img_path else 'jpg'
+                # Build path: ocr-results/{job_id}/images/{page}_{counter}.ext
+                if job_id:
+                    img_path = f"ocr-results/{job_id}/images/{page_idx}_{image_counter}.{ext}"
+                else:
+                    img_path = f"images/{page_idx}_{image_counter}.{ext}"
             
             blocks.append({
                 "type": "image",
-                "source": reformatted_path
+                "img_path": img_path,
+                "caption": current_caption if current_caption else [],
+                "footnote": current_footnote if current_footnote else [],
+                "page_idx": page_idx
             })
+            current_caption = []
+            current_footnote = []
             image_counter += 1
             continue
+        
+        # 6. Caption detection (Hình, Bảng, Figure, Table, etc)
+        caption_match = re.match(r'^(Hình|Figure|Bảng|Table|Fig\.|Tbl\.)\s*\d*[:.]*\s*(.*)', line_stripped, re.IGNORECASE)
+        if caption_match:
+            current_caption.append(line_stripped)
+            continue
+        
+        # 7. Footnote detection (^, *, †, etc)
+        footnote_match = re.match(r'^[\^*†‡§¶]+\s*(.*)', line_stripped)
+        if footnote_match:
+            current_footnote.append(line_stripped)
+            continue
 
+        # 8. Regular text -> paragraph
         if not in_markdown_table:
-            current_paragraph = (current_paragraph + " " + line) if current_paragraph else line
+            current_paragraph = (current_paragraph + " " + line_stripped) if current_paragraph else line_stripped
         else:
             finalize_markdown_table()
-            current_paragraph = line 
+            current_paragraph = line_stripped
             
+    # Finalize remaining
     finalize_markdown_table()
     finalize_paragraph()
-    return blocks#
+    
+    return blocks
+
+
+# =============================================================================
+# BUILD DOCUMENT STRUCTURE (Dùng chung cho tất cả engines)
+# =============================================================================
+
+def build_document_structure(
+    blocks: List[Dict[str, Any]],
+    engine: str,
+    job_id: str,
+    file_name: str = "",
+    total_pages: int = 1,
+    images_base_path: str = ""
+) -> Dict[str, Any]:
+    """
+    Build document structure theo schema chuẩn MỚI từ list blocks.
+    Dùng chung cho DeepSeek, MinerU, Docling.
+    
+    Note: process_ocr_to_blocks() đã tự động xây dựng full image paths
+    với format: ocr-results/{job_id}/images/{page}_{counter}.ext
+    
+    Output schema:
+    {
+        "document_id": "uuid",
+        "file_name": "document.pdf",
+        "total_pages": 10,
+        "content": [
+            {"type": "heading", "text": "...", "level": 1, "page_idx": 0},
+            {"type": "paragraph", "text": "...", "page_idx": 0},
+            {"type": "image", "img_path": "ocr-results/uuid/images/0_0.jpg", "caption": [...], "footnote": [...], "page_idx": 0},
+            {"type": "table", "table_body": "| A | B |...", "table_caption": [...], "table_footnote": [...], "page_idx": 0}
+        ]
+    }
+    """
+    # Images paths already have full prefix from process_ocr_to_blocks(job_id=...)
+    # No need to update unless legacy format detected
+    
+    return {
+        "document_id": job_id,
+        "file_name": file_name,
+        "total_pages": total_pages,
+        "content": blocks
+    }

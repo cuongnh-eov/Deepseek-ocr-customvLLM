@@ -3,22 +3,17 @@
 Common utilities for all OCR workers (DeepSeek, Docling, MinerU)
 Chứa các hàm xử lý chung để tránh duplicate code
 
-Schema output chuẩn:
+Schema output chuẩn MỚI:
 {
-  "document": {
-    "metadata": {"engine": "...", "job_id": "...", ...},
-    "content": [
-      {
-        "page_number": 1,
-        "blocks": [
-          {"type": "paragraph", "text": "..."},
-          {"type": "heading", "level": 1, "text": "..."},
-          {"type": "image", "source": "..."},
-          {"type": "table", "table_id": "tbl_01", "rows": [[...]], "validation": "..."}
-        ]
-      }
-    ]
-  }
+  "document_id": "uuid",
+  "file_name": "document.pdf",
+  "total_pages": 10,
+  "content": [
+    {"type": "heading", "text": "...", "level": 1, "page_idx": 0},
+    {"type": "paragraph", "text": "...", "page_idx": 0},
+    {"type": "image", "img_path": "images/0_0.jpg", "caption": [...], "footnote": [...], "page_idx": 0},
+    {"type": "table", "table_body": "| A | B |...", "table_caption": [...], "table_footnote": [...], "page_idx": 0}
+  ]
 }
 """
 #
@@ -215,64 +210,67 @@ def update_markdown_image_paths(markdown: str, rename_map: Dict[str, str]) -> st
 
 
 # =============================================================================
-# MAIN OCR TO BLOCKS PROCESSING (Schema từ b.py)
+# MAIN OCR TO BLOCKS PROCESSING (Schema mới)
 # =============================================================================
 
-def process_ocr_to_blocks(markdown_text: str, page_idx: int = 0) -> List[Dict[str, Any]]:
+def process_ocr_to_blocks(markdown_text: str, page_idx: int = 0, job_id: str = "") -> List[Dict[str, Any]]:
     """
-    Parse markdown text thành blocks theo schema chuẩn (từ b.py)
-    
-    Block types:
-    - {"type": "paragraph", "text": "..."}
-    - {"type": "heading", "level": 1, "text": "..."}
-    - {"type": "image", "source": "..."}
-    - {"type": "table", "table_id": "tbl_01", "rows": [[...]], "validation": "..."}
+    Parse markdown text thành blocks theo schema chuẩn MỚI
     
     Args:
-        markdown_text: Nội dung markdown
-        page_idx: Index của page hiện tại (để tạo table_id unique)
-        
-    Returns:
-        List of blocks
+        markdown_text: Markdown content to parse
+        page_idx: Current page index
+        job_id: Job ID để xây dựng full image path (ocr-results/{job_id}/images/...)
+    
+    Block types:
+    - {"type": "paragraph", "text": "...", "page_idx": N}
+    - {"type": "heading", "level": 1, "text": "...", "page_idx": N}
+    - {"type": "image", "img_path": "...", "caption": [...], "footnote": [...], "page_idx": N}
+    - {"type": "table", "table_body": "| A | B |...", "table_caption": [...], "table_footnote": [...], "page_idx": N}
     """
     blocks = []
     lines = markdown_text.strip().split('\n')
     
     in_markdown_table = False
     current_markdown_lines = []
-    table_id_counter = 1
     current_paragraph = ""
+    current_caption = []
+    current_footnote = []
+    image_counter = 0
     
     def finalize_paragraph():
         nonlocal current_paragraph
         if current_paragraph.strip():
             processed_text = apply_regex_heuristics(current_paragraph.strip())
-            blocks.append({"type": "paragraph", "text": processed_text})
+            blocks.append({
+                "type": "paragraph", 
+                "text": processed_text,
+                "page_idx": page_idx
+            })
             current_paragraph = ""
             
     def finalize_markdown_table():
-        nonlocal in_markdown_table, current_markdown_lines, table_id_counter
+        nonlocal in_markdown_table, current_markdown_lines, current_caption, current_footnote
         if current_markdown_lines:
             try:
-                data_rows = [
-                    line.strip('|').split('|') 
-                    for line in current_markdown_lines 
-                    if not line.strip().startswith('|---|') and not re.match(r'^\|[-:| ]+\|$', line.strip())
-                ]
-                cleaned_rows = [[cell.strip() for cell in row] for row in data_rows]
+                # Giữ nguyên markdown table body
+                table_body = "\n".join(current_markdown_lines)
                 
-                if len(cleaned_rows) >= 1:
-                    val_result = validate_financial_rows(cleaned_rows)
-                    blocks.append({
-                        "type": "table",
-                        "table_id": f"tbl_{table_id_counter:02d}",
-                        "rows": cleaned_rows,
-                        "validation": val_result
-                    })
-                    table_id_counter += 1
+                blocks.append({
+                    "type": "table",
+                    "table_body": table_body,
+                    "table_caption": current_caption if current_caption else [],
+                    "table_footnote": current_footnote if current_footnote else [],
+                    "page_idx": page_idx
+                })
+                current_caption = []
+                current_footnote = []
             except Exception:
-                finalize_paragraph()
-                blocks.append({"type": "paragraph", "text": "\n".join(current_markdown_lines)})
+                blocks.append({
+                    "type": "paragraph",
+                    "text": "\n".join(current_markdown_lines),
+                    "page_idx": page_idx
+                })
         in_markdown_table = False
         current_markdown_lines = []
     
@@ -287,25 +285,27 @@ def process_ocr_to_blocks(markdown_text: str, page_idx: int = 0) -> List[Dict[st
             blocks.append({
                 "type": "heading", 
                 "level": len(heading_match.group(1)), 
-                "text": heading_match.group(2).strip()
+                "text": heading_match.group(2).strip(),
+                "page_idx": page_idx
             })
             continue
             
-        # 2. HTML Table
+        # 2. HTML Table -> convert to markdown
         if re.search(r'<table', line_stripped, re.IGNORECASE):
             finalize_markdown_table()
             finalize_paragraph()
             try:
-                table_rows = parse_html_table(line_stripped)
-                if table_rows:
-                    val_result = validate_financial_rows(table_rows)
+                table_body = convert_html_table_to_markdown(line_stripped)
+                if table_body and table_body != line_stripped:
                     blocks.append({
-                        "type": "table", 
-                        "table_id": f"tbl_{table_id_counter:02d}", 
-                        "rows": table_rows, 
-                        "validation": val_result
+                        "type": "table",
+                        "table_body": table_body,
+                        "table_caption": current_caption if current_caption else [],
+                        "table_footnote": current_footnote if current_footnote else [],
+                        "page_idx": page_idx
                     })
-                    table_id_counter += 1
+                    current_caption = []
+                    current_footnote = []
                 else:
                     current_paragraph = line_stripped
                     finalize_paragraph()
@@ -334,14 +334,46 @@ def process_ocr_to_blocks(markdown_text: str, page_idx: int = 0) -> List[Dict[st
             continue
             
         # 5. Image
-        image_match = re.match(r'^!\[.*?\]\((.*?)\)', line_stripped)
+        image_match = re.match(r'^!\[([^\]]*)\]\((.*?)\)', line_stripped)
         if image_match:
             finalize_markdown_table()
             finalize_paragraph()
-            blocks.append({"type": "image", "source": image_match.group(1).strip()})
+            img_path = image_match.group(2).strip()
+            
+            # Normalize path with job_id prefix
+            if not img_path.startswith('ocr-results/'):
+                ext = img_path.split('.')[-1] if '.' in img_path else 'jpg'
+                # Build path: ocr-results/{job_id}/images/{page}_{counter}.ext
+                if job_id:
+                    img_path = f"ocr-results/{job_id}/images/{page_idx}_{image_counter}.{ext}"
+                else:
+                    img_path = f"images/{page_idx}_{image_counter}.{ext}"
+            
+            blocks.append({
+                "type": "image",
+                "img_path": img_path,
+                "caption": current_caption if current_caption else [],
+                "footnote": current_footnote if current_footnote else [],
+                "page_idx": page_idx
+            })
+            current_caption = []
+            current_footnote = []
+            image_counter += 1
+            continue
+        
+        # 6. Caption detection
+        caption_match = re.match(r'^(Hình|Figure|Bảng|Table|Fig\.|Tbl\.)\s*\d*[:.]*\s*(.*)', line_stripped, re.IGNORECASE)
+        if caption_match:
+            current_caption.append(line_stripped)
+            continue
+        
+        # 7. Footnote detection
+        footnote_match = re.match(r'^[\^*†‡§¶]+\s*(.*)', line_stripped)
+        if footnote_match:
+            current_footnote.append(line_stripped)
             continue
 
-        # 6. Regular text -> append to paragraph
+        # 8. Regular text -> append to paragraph
         if not in_markdown_table:
             current_paragraph = (current_paragraph + " " + line_stripped) if current_paragraph else line_stripped
         else:
@@ -359,19 +391,19 @@ def process_pages_to_document(
     pages_markdown: List[str],
     engine: str,
     job_id: str,
+    file_name: str = "",
     images_base_path: str = ""
 ) -> Dict[str, Any]:
     """
-    Process multiple pages markdown thành document structure hoàn chỉnh
+    Process multiple pages markdown thành document structure theo schema mới
     
-    Args:
-        pages_markdown: List of markdown strings, mỗi phần tử là 1 page
-        engine: Tên engine (deepseek, mineru, docling)
-        job_id: Job ID
-        images_base_path: Base path cho images (e.g., "./job_id/images/")
-        
-    Returns:
-        Document dict theo schema chuẩn
+    Output:
+    {
+        "document_id": "uuid",
+        "file_name": "document.pdf",
+        "total_pages": 10,
+        "content": [blocks...]
+    }
     """
     content = []
     
@@ -379,33 +411,24 @@ def process_pages_to_document(
         if not page_md or not page_md.strip():
             continue
             
-        blocks = process_ocr_to_blocks(page_md, page_idx=page_num - 1)
+        blocks = process_ocr_to_blocks(page_md, page_idx=page_num - 1, job_id=job_id)
         
         # Update image paths if base path provided
         if images_base_path:
             for block in blocks:
-                if block.get("type") == "image" and "source" in block:
-                    # Ensure path starts with base path
-                    source = block["source"]
+                if block.get("type") == "image" and "img_path" in block:
+                    source = block["img_path"]
                     if not source.startswith(images_base_path):
                         filename = os.path.basename(source)
-                        block["source"] = f"{images_base_path}{filename}"
+                        block["img_path"] = f"{images_base_path}{filename}"
         
-        content.append({
-            "page_number": page_num,
-            "blocks": blocks
-        })
+        content.extend(blocks)  # Flatten all blocks into content array
     
     return {
-        "document": {
-            "metadata": {
-                "engine": engine,
-                "job_id": job_id,
-                "total_pages": len(content),
-                "processed_at": datetime.now(timezone.utc).isoformat()
-            },
-            "content": content
-        }
+        "document_id": job_id,
+        "file_name": file_name,
+        "total_pages": len(pages_markdown),
+        "content": content
     }
 
 
@@ -413,6 +436,7 @@ def process_single_markdown_to_document(
     markdown_text: str,
     engine: str,
     job_id: str,
+    file_name: str = "",
     images_base_path: str = ""
 ) -> Dict[str, Any]:
     """
@@ -440,7 +464,7 @@ def process_single_markdown_to_document(
     if not pages:
         pages = [markdown_text]
     
-    return process_pages_to_document(pages, engine, job_id, images_base_path)
+    return process_pages_to_document(pages, engine, job_id, file_name, images_base_path)
 
 
 # =============================================================================
@@ -457,12 +481,12 @@ def save_outputs(
     total_pages: int = 0
 ) -> Dict[str, str]:
     """
-    Lưu outputs theo format chuẩn cho tất cả workers
+    Lưu outputs theo format chuẩn MỚI cho tất cả workers
     
     Files created:
     - {job_id}_raw.md
     - {job_id}.md
-    - {job_id}.json (document structure)
+    - {job_id}.json (document structure theo schema mới)
     - {job_id}_result.json (metadata)
     
     Returns:
@@ -481,23 +505,20 @@ def save_outputs(
     with open(clean_md_path, 'w', encoding='utf-8') as f:
         f.write(clean_md if clean_md else "# No content extracted\n")
     
-    # Document JSON (schema chuẩn)
+    # Document JSON (schema mới)
     doc_path = output_dir / f"{job_id}.json"
     with open(doc_path, 'w', encoding='utf-8') as f:
         json.dump(document, f, ensure_ascii=False, indent=2)
     
-    # Count blocks
-    total_blocks = sum(
-        len(page.get("blocks", []))
-        for page in document.get("document", {}).get("content", [])
-    )
+    # Count blocks từ content array
+    total_blocks = len(document.get("content", []))
     
     # Result JSON (metadata)
     result_json = {
         "job_id": job_id,
         "status": "completed",
         "engine": engine,
-        "total_pages": total_pages or len(document.get("document", {}).get("content", [])),
+        "total_pages": total_pages or document.get("total_pages", 1),
         "total_blocks": total_blocks,
         "output_files": {
             "raw_markdown": f"{job_id}_raw.md",

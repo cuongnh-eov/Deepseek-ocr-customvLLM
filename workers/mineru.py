@@ -253,7 +253,7 @@ def main(config_path: str):
         # Luôn parse blocks từ markdown để giữ heading structure
         if full_raw_md:
             print("📝 Parsing blocks from markdown (preserves headings)...")
-            all_blocks = process_ocr_to_blocks(full_raw_md)
+            all_blocks = process_ocr_to_blocks(full_raw_md, job_id=job_id)
         
         # Clean markdown
         print("🧹 Cleaning markdown...")
@@ -263,23 +263,16 @@ def main(config_path: str):
         # Count pages - MinerU doesn't provide page info, use block count estimation
         page_count = max(1, len(all_blocks) // 20) if all_blocks else 1
         
+        # Get original filename
+        original_filename = Path(pdf_path).name
+        
         # Build document structure theo schema mới
         print("📦 Building document structure...")
         document = {
-            "document": {
-                "metadata": {
-                    "engine": "MinerU",
-                    "job_id": job_id,
-                    "total_pages": page_count,
-                    "processed_at": datetime.now(timezone.utc).isoformat()
-                },
-                "content": [
-                    {
-                        "page_number": 1,
-                        "blocks": all_blocks
-                    }
-                ]
-            }
+            "document_id": job_id,
+            "file_name": original_filename,
+            "total_pages": page_count,
+            "content": all_blocks  # Flat array, mỗi block đã có page_idx
         }
         
         # Lưu outputs theo format chuẩn

@@ -242,27 +242,20 @@ def main(config_path: str):
         
         # ========== 4. EXTRACT BLOCKS FROM MARKDOWN (schema mới) ==========
         print("📦 Extracting blocks from markdown...")
-        blocks = process_ocr_to_blocks(md_cleaned)
+        blocks = process_ocr_to_blocks(md_cleaned, job_id=job_id)
         
         # Count pages - estimate from blocks
         total_pages = max(1, len(blocks) // 20) if blocks else 1
         
+        # Get original filename
+        original_filename = Path(pdf_path).name
+        
         # ========== 5. BUILD DOCUMENT STRUCTURE (schema mới) ==========
         document = {
-            "document": {
-                "metadata": {
-                    "engine": "Docling",
-                    "job_id": job_id,
-                    "total_pages": total_pages,
-                    "processed_at": datetime.now(timezone.utc).isoformat()
-                },
-                "content": [
-                    {
-                        "page_number": 1,
-                        "blocks": blocks
-                    }
-                ]
-            }
+            "document_id": job_id,
+            "file_name": original_filename,
+            "total_pages": total_pages,
+            "content": blocks  # Flat array, mỗi block đã có page_idx
         }
         
         # ========== 6. SAVE OUTPUTS ==========

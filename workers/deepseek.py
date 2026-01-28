@@ -95,7 +95,7 @@ def main(config_path: str):
                 cleaned = extract_content(raw_text, job_id)
                 page_idx = start + page_offset
                 
-                blocks = process_ocr_to_blocks(cleaned, page_idx=page_idx)
+                blocks = process_ocr_to_blocks(cleaned, page_idx=page_idx, job_id=job_id)
                 all_blocks.extend(blocks)
             
             print(f"   ✅ Batch complete: {len(blocks)} blocks extracted")
@@ -119,33 +119,13 @@ def main(config_path: str):
         # Build document structure theo schema mới
         print("📦 Building document structure...")
         
-        # Group blocks by page
-        pages_content = {}
-        for block in all_blocks:
-            # Use first page if page_idx not present 
-            page_num = 1  # DeepSeek doesn't track page info in blocks
-            if page_num not in pages_content:
-                pages_content[page_num] = []
-            pages_content[page_num].append(block)
-        
-        # Build content array
-        content = []
-        for page_num in sorted(pages_content.keys()):
-            content.append({
-                "page_number": page_num,
-                "blocks": pages_content[page_num]
-            })
-        
+        # All blocks đã có page_idx từ process_ocr_to_blocks
+        # Schema mới: flat content array với page_idx trong mỗi block
         document = {
-            "document": {
-                "metadata": {
-                    "engine": "DeepSeek",
-                    "job_id": job_id,
-                    "total_pages": total_pages,
-                    "processed_at": datetime.now(timezone.utc).isoformat()
-                },
-                "content": content
-            }
+            "document_id": job_id,
+            "file_name": original_filename,
+            "total_pages": total_pages,
+            "content": all_blocks  # Flat array, mỗi block đã có page_idx
         }
         
         # 1. Save Raw Markdown
